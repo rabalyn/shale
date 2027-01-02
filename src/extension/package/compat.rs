@@ -39,13 +39,17 @@ pub fn widened_storage(old: &Manifest, new: &Manifest) -> Option<&'static str> {
 }
 
 /// The names of the manifest keys by which `new` may write where `old` only read (EXT-442): `read_only` was dropped, or `read_posts` has a path
-/// that `old` did not list. Nothing for an add-on that never had `read_only`.
+/// that `old` did not list, or `[[shared_lists.write]]` has a form that `old` did not (EXT-593). Nothing for an add-on that never had `read_only`.
 pub fn widened_reads(old: &Manifest, new: &Manifest) -> Option<&'static str> {
     if !old.read_only {
         None
     } else if !new.read_only {
         Some("read_only")
+    } else if new.read_posts.iter().any(|p| !old.read_posts.contains(p)) {
+        Some("read_posts")
     } else {
-        new.read_posts.iter().any(|p| !old.read_posts.contains(p)).then_some("read_posts")
+        let forms = |m: &Manifest| m.shared_lists.as_ref().map(|l| l.write.clone()).unwrap_or_default();
+        let had = forms(old);
+        forms(new).iter().any(|f| !had.contains(f)).then_some("shared_lists.write")
     }
 }

@@ -76,14 +76,23 @@ pub enum RowState {
 }
 
 /// The text of an answer of an action of the form: its `summary`, else its `lines` one under the other, or the answer as it is.
-fn said(answer: &Value) -> String {
+fn said(addon: &str, answer: &Value) -> String {
     if let Some(summary) = answer.get("summary").and_then(Value::as_str) {
         return summary.to_string();
     }
     match answer.get("lines").and_then(Value::as_array) {
-        Some(lines) if !lines.is_empty() => lines.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
+        Some(lines) if !lines.is_empty() => lines.iter().filter_map(|line| said_line(addon, line)).collect::<Vec<_>>().join("\n"),
         _ => answer.to_string(),
     }
+}
+
+/// One line of an answer: a plain string as it is, or a text of the protocol (EXT-577) resolved in the add-on's language files.
+fn said_line(addon: &str, line: &Value) -> Option<String> {
+    if let Some(plain) = line.as_str() {
+        return Some(plain.to_string());
+    }
+    let text = serde_json::from_value::<shale_source_protocol::Text>(line.clone()).ok()?;
+    Some(crate::extension::texts::text(addon, &text))
 }
 
 /// What the answer of an account action puts into a list of the account (EXT-104, #1101): `records` is `{"list": id, "items": [record]}`
@@ -210,11 +219,12 @@ impl Form {
     /// Takes in the answers that have come, without waiting; whether a request is still on its way.
     pub fn poll_calls(&mut self) -> bool {
         let mut waiting = false;
+        let addon = self.addon.clone();
         for c in self.calls.values_mut() {
             if let Call::Running(rx) = &c.call {
                 match arrived(rx) {
                     None => waiting = true,
-                    Some(answer) => c.call = Call::Said(answer.map(|v| said(&v))),
+                    Some(answer) => c.call = Call::Said(answer.map(|v| said(&addon, &v))),
                 }
             }
         }
@@ -222,7 +232,7 @@ impl Form {
             if let Call::Running(rx) = &*c {
                 match arrived(rx) {
                     None => waiting = true,
-                    Some(answer) => *c = Call::Said(answer.map(|v| add_example(&mut self.account.values, &v).unwrap_or_else(|| said(&v)))),
+                    Some(answer) => *c = Call::Said(answer.map(|v| add_example(&mut self.account.values, &v).unwrap_or_else(|| said(&addon, &v)))),
                 }
             }
         }

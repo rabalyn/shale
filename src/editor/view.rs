@@ -527,11 +527,13 @@ impl NoteEditor {
     }
 
     /// The frame's text box starts with the base `new`: the selection of the note goes into it in the chars of its text, and its own
-    /// undo points (snapshots of the old text) are dropped when the slice is another.
+    /// undo points (snapshots of the old text) are dropped when the slice is another: it starts elsewhere, or `tail`, the bytes of the note behind it,
+    /// is another (EDIT-508).
     /// The selection of the note itself is not touched: a cursor outside the slice stays where it is in the note (EDIT-246).
-    pub(super) fn place_box(&mut self, ctx: &egui::Context, new: Base, chars: usize) {
-        let moved = new.byte != self.base.byte || new.char != self.base.char;
+    pub(super) fn place_box(&mut self, ctx: &egui::Context, new: Base, chars: usize, tail: usize) {
+        let moved = new.byte != self.base.byte || new.char != self.base.char || tail != self.box_tail;
         self.base = new;
+        self.box_tail = tail;
         if moved && self.sel().has_state(ctx) {
             self.sel().drop_undo_points(ctx);
         }
@@ -543,7 +545,7 @@ impl NoteEditor {
     #[cfg(test)]
     pub(super) fn rebase(&mut self, ctx: &egui::Context, new: Base) {
         let now = self.selection(ctx);
-        self.place_box(ctx, new, usize::MAX);
+        self.place_box(ctx, new, usize::MAX, self.box_tail);
         if let Some(r) = now {
             let clamp = |c: CCursor| CCursor { index: egui::text::CharIndex(c.index.0.max(new.char)), prefer_next_row: c.prefer_next_row };
             self.set_selection(ctx, CCursorRange { primary: clamp(r.primary), secondary: clamp(r.secondary), h_pos: r.h_pos });

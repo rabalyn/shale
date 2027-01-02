@@ -1,0 +1,68 @@
+format = 1
+name = "XTP T EU 202"
+title = "XTP wall plate transmitter, HDMI and VGA"
+description = "Wall plate that sends HDMI or VGA over XTP."
+role = "transmitter"
+keywords = ["xtp", "transmitter"]
+source = "Specifications XTP T EU/MK 202, 6580-D8; XTP T EU 202 brochure rev. A1; XTP II systems brochure rev. G6"
+body = "wallplate"
+
+[[variants]]
+article = "60-1358-35"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in"
+
+[[ports]]
+id = "vga-in"
+kind = "vga"
+dir = "in"
+side = "left"
+label = "VGA in"
+
+[[ports]]
+id = "audio-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in"
+
+[[ports]]
+id = "xtp-out"
+kind = "xtp"
+dir = "out"
+side = "right"
+label = "XTP out"
+
+[[ports]]
+id = "rs232-ir"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR over XTP"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-control"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 control"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

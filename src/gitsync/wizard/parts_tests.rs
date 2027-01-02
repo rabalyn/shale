@@ -292,7 +292,7 @@ fn sync_057_the_remote_is_empty_or_has_notes_and_the_words_say_what_the_first_sy
 fn sync_058_git_s_errors_become_plain_words_for_each_case() {
     let cases: [(&str, Problem); 12] = [
         ("remote: Unauthorized\nfatal: Authentication failed for 'https://x/o/r.git/'", Problem::Sign),
-        ("fatal: could not read Password for 'https://ada@x': terminal prompts disabled", Problem::Sign),
+        ("fatal: could not read Password for 'https://ada@x': terminal prompts disabled", Problem::NoLogin),
         ("fatal: unable to access 'https://x/': The requested URL returned error: 403", Problem::Sign),
         ("fatal: unable to access 'https://x/': Could not resolve host: x", Problem::NoNetwork),
         ("fatal: unable to access 'http://127.0.0.1:1/': Failed to connect to 127.0.0.1 port 1: Connection refused", Problem::NoNetwork),

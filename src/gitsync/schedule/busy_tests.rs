@@ -64,7 +64,7 @@ fn sync_146_a_note_with_unsaved_text_is_left_as_it_is_while_another_job_holds_th
     assert_eq!(folder_tree(&dir), before, "nothing was written while the other job held the lock");
     let doc = &app.notes[rel];
     assert!(doc.dirty && doc.text == "typed while the sync ran\n", "the typed text is still in the buffer, unsaved: {:?}", doc.text);
-    assert_eq!(app.sync.tree.waits(), 0, "the window did not wait");
+    assert_eq!(app.sync.tree.waits_here(), 0, "the window did not wait");
     drop(other_job);
     // the next save finds the other version: the typed text is a copy, the file is what the sync brought
     app.save_note(crate::git::TreeGuard::shared_test(), rel);

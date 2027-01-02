@@ -1,0 +1,15 @@
+format = 1
+name = "KNX room controller"
+description = "Room temperature and function control."
+role = "control-panel"
+keywords = ["thermostat"]
+source = "General shape, not a product"
+body = "wallplate"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"

@@ -69,7 +69,8 @@ impl Stack {
     }
 
     fn request<'a>(&'a self, device: &'a str, take_over: bool) -> Request<'a> {
-        Request { vault: &self.f.dir, libraries: &[], base: &self.base, device, take_over, checked: false, side: crate::one_state::Side::Window }
+        static NO_LIBRARIES: std::sync::LazyLock<crate::shapes::makers::Lookup> = std::sync::LazyLock::new(|| crate::shapes::makers::Lookup::new(Default::default(), Vec::new()));
+        Request { vault: &self.f.dir, libraries: &[], makers: &NO_LIBRARIES, base: &self.base, device, take_over, without_notes: false, checked: false, notices: true, side: crate::one_state::Side::Window }
     }
 
     fn publish_as(&self, device: &str, take_over: bool) -> Result<Published, Failure> {
@@ -327,7 +328,7 @@ fn site_067_the_summary_counts_and_lists_every_warning_among_them_the_off_vault_
     assert!(s.empty_because.is_none());
     // nothing chosen: the site is empty and says why
     st.rules(&format!("\"url\": {}, \"branch\": \"{BRANCH}\"", serde_json::to_string(&st.url()).unwrap()));
-    let empty = st.publish().unwrap();
+    let empty = publish(&st.git, &Request { without_notes: true, ..st.request("laptop", false) }, &Cancel::default(), &|_| {}).unwrap();
     assert_eq!(empty.summary.notes, 0);
     assert!(empty.summary.empty_because.is_some_and(|w| w.contains("No note is chosen")));
 }
@@ -347,6 +348,44 @@ fn site_001_an_empty_publish_pushes_the_hello_world_page() {
     st.rules(&format!("\"include_tags\": [\"pub\"], \"url\": {}, \"branch\": \"{BRANCH}\"", serde_json::to_string(&st.url()).unwrap()));
     st.publish().unwrap();
     assert!(!st.remote(&["show", &format!("{BRANCH}:content/_index.md")]).contains("Hello from Shale"));
+}
+
+// spec: SITE-109, SITE-074
+// the break: leave out the look at `empty_because` before the push in `publish`
+#[test]
+fn site_109_a_site_without_notes_replaces_an_earlier_one_only_when_the_person_says_so() {
+    let st = Stack::new("no-notes", false, &[("A.md", "a note\n")]).unwrap();
+    let first = st.publish().unwrap();
+    // the notes are not there now
+    std::fs::remove_file(st.f.dir.join("A.md")).unwrap();
+    let refused = st.publish().unwrap_err();
+    let Failure::NoNotes(n) = &refused else { panic!("{refused:?}") };
+    assert!(n.why.contains("No note is chosen") && !n.take_over);
+    assert!(refused.words().contains("--without-notes"), "{}", refused.words());
+    assert_eq!(st.remote_tip(), first.commit, "nothing was pushed");
+    // the command refuses with the kind of a refusal, and publishes with the option
+    let go = |without_notes: bool| {
+        crate::site_export::cli::publish(
+            &crate::site_export::cli::PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, without_notes, confirm_target: true, personal_data_checked: false, no_notices: false, dry_run: false },
+            &st.git,
+            (&[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new())),
+            &st.base,
+            &Default::default(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+    };
+    assert!(matches!(go(false), Err(crate::site_export::cli::PublishError::Refused(_))));
+    assert_eq!(st.remote_tip(), first.commit);
+    go(true).unwrap();
+    assert_ne!(st.remote_tip(), first.commit);
+    assert!(!st.remote_files().contains(&"content/a.md".to_string()));
+    // a target of another vault is asked about first, and that answer is kept
+    let other = Stack::new("no-notes-other", false, &[]).unwrap();
+    other.rules(&format!("\"all_notes\": true, \"url\": {}, \"branch\": \"{BRANCH}\"", serde_json::to_string(&st.url()).unwrap()));
+    other.f.file(".shale/history-id", &format!("{}\n", "ab".repeat(16)));
+    assert!(matches!(other.publish_as("tablet", false), Err(Failure::Takeover(_))));
+    assert!(matches!(other.publish_as("tablet", true), Err(Failure::NoNotes(NoNotes { take_over: true, .. }))));
 }
 
 // spec: SITE-069, SITE-071, SITE-036
@@ -400,7 +439,14 @@ struct LfsServer {
     seen: Arc<Mutex<Vec<Seen>>>,
     hold: Arc<Mutex<Option<Cancel>>>,
     done: Arc<AtomicBool>,
-    thread: std::thread::JoinHandle<bool>,
+    thread: Option<std::thread::JoinHandle<bool>>,
+}
+
+/// A test that fails before [`LfsServer::end`] leaves no server behind.
+impl Drop for LfsServer {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+    }
 }
 
 impl LfsServer {
@@ -411,10 +457,11 @@ impl LfsServer {
         let (record, held_by, ended, base) = (seen.clone(), hold.clone(), done.clone(), url.clone());
         let thread = std::thread::spawn(move || {
             let mut held = Vec::new();
-            let guard = std::time::Instant::now();
+            // since when an upload is held: only then the server gives up, however long the publish takes before (a busy computer)
+            let mut since: Option<std::time::Instant> = None;
             while !ended.load(Ordering::SeqCst) {
                 // below the two minutes after which curl itself ends a transfer that stands still
-                if guard.elapsed() > std::time::Duration::from_secs(60) {
+                if since.is_some_and(|s| s.elapsed() > std::time::Duration::from_secs(60)) {
                     return true;
                 }
                 let Ok((mut stream, _)) = crate::test_net::accept_within(&listener, std::time::Duration::from_millis(50)) else { continue };
@@ -425,6 +472,7 @@ impl LfsServer {
                     if let Some(cancel) = held_by.lock().unwrap().as_ref() {
                         cancel.cancel();
                         held.push(stream);
+                        since = Some(std::time::Instant::now());
                         continue;
                     }
                 }
@@ -433,7 +481,7 @@ impl LfsServer {
             }
             false
         });
-        LfsServer { url, seen, hold, done, thread }
+        LfsServer { url, seen, hold, done, thread: Some(thread) }
     }
 
     /// The method and path of every request so far.
@@ -442,9 +490,9 @@ impl LfsServer {
     }
 
     /// The server is gone; true when it had to give up waiting.
-    fn end(self) -> bool {
+    fn end(mut self) -> bool {
         self.done.store(true, Ordering::SeqCst);
-        self.thread.join().unwrap()
+        self.thread.take().unwrap().join().unwrap()
     }
 }
 
@@ -587,7 +635,15 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     let st = Stack::new("cli", false, &[("A.md", "a note ![[@Gone/x.png]]\n")]).unwrap();
     let go = |st: &Stack, take_over: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
+        let r = run_publish(
+            &PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over, without_notes: false, confirm_target: true, personal_data_checked: false, no_notices: false, dry_run: false },
+            &st.git,
+            (&[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new())),
+            &st.base,
+            &Default::default(),
+            &mut out,
+            &mut err,
+        );
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
     let (r, out, err) = go(&st, false);
@@ -609,8 +665,8 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     assert_ne!(st.remote_tip(), tip);
     // a folder that is no vault: the reason, and nothing is pushed
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let args = PublishArgs { data_dir: None, vault: st.f.root.join("nothing"), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false };
-    assert!(run_publish(&args, &st.git, &[], &st.base, &Default::default(), &mut o, &mut e).unwrap_err().to_string().contains("is not a folder"));
+    let args = PublishArgs { data_dir: None, vault: st.f.root.join("nothing"), take_over: false, without_notes: false, confirm_target: true, personal_data_checked: false, no_notices: false, dry_run: false };
+    assert!(run_publish(&args, &st.git, (&[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new())), &st.base, &Default::default(), &mut o, &mut e).unwrap_err().to_string().contains("is not a folder"));
 }
 
 // spec: SITE-075, SITE-064, SITE-052
@@ -675,7 +731,15 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let tip = st.remote_tip();
     let _held = crate::fsutil::try_lock_file(&st.base.join(st.id()).join("publish.lock")).unwrap().unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
+    let r = run_publish(
+        &PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, without_notes: false, confirm_target: true, personal_data_checked: false, no_notices: false, dry_run: false },
+        &st.git,
+        (&[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new())),
+        &st.base,
+        &Default::default(),
+        &mut out,
+        &mut err,
+    );
     let why = r.unwrap_err().to_string();
     assert!(why.contains("Another publish of this vault is running") && out.is_empty() && err.is_empty(), "{why}");
     assert_eq!(st.remote_tip(), tip);
@@ -711,7 +775,15 @@ fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer
     let st = Stack::new("confirm", false, &[("A.md", "a\n")]).unwrap();
     let go = |confirm_target: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err)
+        run_publish(
+            &PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, without_notes: false, confirm_target, personal_data_checked: false, no_notices: false, dry_run: false },
+            &st.git,
+            (&[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new())),
+            &st.base,
+            &Default::default(),
+            &mut out,
+            &mut err,
+        )
     };
     assert_eq!(unconfirmed_target(&st.f.dir, &st.base).unwrap(), Some((st.url(), BRANCH.to_string())));
     let why = go(false).unwrap_err().to_string();
@@ -799,7 +871,15 @@ fn site_094_the_command_refuses_and_lists_the_findings_unless_the_flag_says_they
     let st = Stack::new("personal-cli", false, &[("Plan.md", "line one\nWrite to ada@example.org\n")]).unwrap();
     let go = |checked: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: checked, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
+        let r = run_publish(
+            &PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, without_notes: false, confirm_target: true, personal_data_checked: checked, no_notices: false, dry_run: false },
+            &st.git,
+            (&[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new())),
+            &st.base,
+            &Default::default(),
+            &mut out,
+            &mut err,
+        );
         (r, String::from_utf8(out).unwrap())
     };
     let (r, out) = go(false);
@@ -986,4 +1066,297 @@ fn ppl_061_publishing_sends_no_waiting_value_even_when_a_note_links_the_file() {
         let text = stack.remote(&["show", &format!("{BRANCH}:{file}")]);
         assert!(!text.contains(leak_fixture::VALUE), "{file}: {text}");
     }
+}
+
+// spec: SHAPE-113, SITE-066, CLI-035
+#[test]
+fn shape_113_publish_site_has_the_line_unless_no_notices_is_given_and_a_window_is_told_so() {
+    use crate::actions::remote::Request as Sent;
+    use crate::actions::test_support::{cli, env};
+    use crate::cli::parse::{parse, Parsed};
+    let drawing = crate::pdf::credits_tests::drawing();
+    let st = Stack::new("makers-cli", false, &[("A.md", "![[m.excalidraw]]\n"), ("m.excalidraw", &drawing)]).unwrap();
+    let settings = std::fs::read(st.f.dir.join(".shale/settings.json")).unwrap();
+    let vault = st.f.dir.to_string_lossy().into_owned();
+    for (more, line) in [(None, true), (Some("--no-notices"), false), (None, true)] {
+        let mut args = vec!["publish", "site", "--vault", &vault, "--confirm-target", "--instance", "never"];
+        args.extend(more);
+        let mut world = env(&st.f.root);
+        world.git = st.git.clone();
+        let (code, _, err) = cli(&args, world);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(st.remote(&["ls-tree", "-r", "--name-only", BRANCH]).contains("data/drawing_credits.json"), line, "{more:?}");
+    }
+    assert_eq!(std::fs::read(st.f.dir.join(".shale/settings.json")).unwrap(), settings, "nothing is kept");
+    // handed to a window, the option goes with the request; a window that does not know an option refuses the command
+    let words: Vec<String> = ["publish", "site", "--no-notices"].map(String::from).to_vec();
+    let Parsed::Command(typed) = parse(&words) else { panic!("a command") };
+    let mut sent = Sent::from_json(&Sent::of(&typed, &st.f.root).to_json()).unwrap();
+    assert!(sent.invocation().unwrap().flag("no-notices"));
+    sent.opts.push(("not-there".into(), None));
+    assert_eq!(sent.invocation().unwrap_err(), "publish.site has no option --not-there");
+}
+
+// spec: SHAPE-113, CLI-021
+#[test]
+fn shape_113_publish_site_names_the_maker_of_an_old_shape_of_a_vault_library() {
+    use crate::actions::test_support::{cli, env};
+    use crate::shapes::label::{DeviceLabel, Label};
+    let mut scene = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
+    let label = Label::Device(DeviceLabel { device: "mine/box/a".into(), article: None, set: "1".into(), origin: Some("vault".into()), maker: None, maker_url: None, details: None, object: None });
+    assert!(crate::drawing::board::write_label(&mut scene.elements[0], &label));
+    let set = "format = 1\nname = \"S\"\nversion = \"1\"\nlicence = \"CC0\"\nsource = \"made up\"\nmaker = \"Copper Lamp Works\"\n";
+    let st = Stack::new("makers-cli-old", false, &[("A.md", "![[m.excalidraw]]\n"), ("m.excalidraw", &scene.to_json()), (".shale/shapes/mine/set.toml", set)]).unwrap();
+    let vault = st.f.dir.to_string_lossy().into_owned();
+    let mut world = env(&st.f.root);
+    world.git = st.git.clone();
+    let (code, _, err) = cli(&["publish", "site", "--vault", &vault, "--confirm-target", "--instance", "never"], world);
+    assert_eq!(code, 0, "{err}");
+    assert!(st.remote(&["show", &format!("{BRANCH}:data/drawing_credits.json")]).contains("Copper Lamp Works"));
+}
+
+// The tests of #1867: the target of a publish is never the repository of the notes, however its address is written.
+
+/// An address that no test reaches: only a rule of git turns it into a folder.
+const ELSEWHERE: &str = "https://site.example.invalid/site.git";
+
+/// The git of the person with these rules, as `url.<base>.<kind> = <address>`.
+fn add_rule(git: &mut Git, base: &str, kind: &str, address: &str) {
+    for (k, v) in [("GIT_CONFIG_COUNT", "4".to_string()), ("GIT_CONFIG_KEY_3", format!("url.{base}.{kind}")), ("GIT_CONFIG_VALUE_3", address.to_string())] {
+        git.env.push((OsString::from(k), OsString::from(v)));
+    }
+}
+
+fn bare(git: &Git, dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    run(git, dir, &["init", "--quiet", "--bare"]);
+}
+
+fn commit(git: &Git, dir: &Path, message: &str) {
+    run(git, dir, &["add", "-A"]);
+    run(git, dir, &["-c", "user.name=x", "-c", "user.email=x@x", "commit", "--quiet", "--allow-empty", "-m", message]);
+}
+
+fn refs(git: &Git, repo: &Path) -> String {
+    run(git, repo, &["for-each-ref"])
+}
+
+impl Stack {
+    fn publish_to(&self, url: &str) {
+        self.rules(&format!("\"all_notes\": true, \"url\": {}, \"branch\": \"{BRANCH}\"", serde_json::to_string(url).unwrap()));
+    }
+
+    /// The vault as a repository with one commit, which is on the branch `main` of a bare repository `notes.git`; `origin` is the address.
+    fn synced(&self, origin: &str) -> PathBuf {
+        let notes = self.f.root.join("notes.git");
+        bare(&self.git, &notes);
+        run(&self.git, &self.f.dir, &["init", "--quiet"]);
+        run(&self.git, &self.f.dir, &["remote", "add", "origin", origin]);
+        commit(&self.git, &self.f.dir, "Add the notes");
+        run(&self.git, &self.f.dir, &["push", "--quiet", &notes.to_string_lossy(), "main"]);
+        notes
+    }
+
+    /// A publish, also with "take over", is refused with `words` and leaves every ref of `target` as it was.
+    fn refused(&self, target: &Path, words: &str) {
+        let before = refs(&self.git, target);
+        for take_over in [false, true] {
+            let e = self.publish_as("laptop", take_over).unwrap_err().words();
+            assert!(e.contains(words), "{e}");
+        }
+        assert_eq!(refs(&self.git, target), before, "nothing was sent");
+    }
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_a_rule_that_turns_the_publish_address_into_the_sync_repository_is_refused() {
+    // the break: take the call of `refuse_the_same_address` out of `own.rs`
+    let mut st = Stack::new("own-rule", false, &[("A.md", "a\n")]).unwrap();
+    let notes = st.f.root.join("notes.git");
+    st.synced(&notes.to_string_lossy());
+    add_rule(&mut st.git, &notes.to_string_lossy(), "insteadOf", ELSEWHERE);
+    st.publish_to(ELSEWHERE);
+    st.refused(&notes, "syncs with");
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_the_same_address_in_both_is_compared_as_the_rules_resolve_it() {
+    // the break: take the call of `refuse_the_same_address` out of `own.rs`
+    let mut st = Stack::new("own-both", false, &[("A.md", "a\n")]).unwrap();
+    let notes = st.f.root.join("notes.git");
+    add_rule(&mut st.git, &notes.to_string_lossy(), "insteadOf", ELSEWHERE);
+    st.synced(ELSEWHERE);
+    st.publish_to(ELSEWHERE);
+    st.refused(&notes, "syncs with");
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_a_push_rule_that_leads_to_the_sync_repository_is_refused() {
+    // the break: take the call of `refuse_the_same_address` out of `own.rs`
+    let mut st = Stack::new("own-push", false, &[("A.md", "a\n")]).unwrap();
+    let notes = st.f.root.join("notes.git");
+    st.synced(&notes.to_string_lossy());
+    add_rule(&mut st.git, &notes.to_string_lossy(), "pushInsteadOf", ELSEWHERE);
+    st.publish_to(ELSEWHERE);
+    st.refused(&notes, "syncs with");
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_the_sync_folder_written_another_way_is_refused() {
+    // the break: take the call of `refuse_the_same_address` out of `own.rs`
+    let mut st = Stack::new("own-folder", false, &[("A.md", "a\n")]).unwrap();
+    let notes = st.synced("../notes.git");
+    let text = notes.to_string_lossy().into_owned();
+    let slashes = text.replace('\\', "/").replace(' ', "%20");
+    let file = format!("file://{}{slashes}", if slashes.starts_with('/') { "" } else { "/" });
+    for url in [text.clone(), format!("{text}/"), text.trim_end_matches(".git").to_string(), file] {
+        st.publish_to(&url);
+        st.refused(&notes, "syncs with");
+    }
+    // a relative folder is one of the repository that it is set in: here the publish repository
+    add_rule(&mut st.git, "../../../notes.git", "insteadOf", ELSEWHERE);
+    st.publish_to(ELSEWHERE);
+    st.refused(&notes, "syncs with");
+}
+
+// spec: SITE-063
+#[cfg(unix)]
+#[test]
+fn site_063_a_link_to_the_sync_folder_is_refused() {
+    // the break: take the call of `refuse_the_same_address` out of `own.rs`
+    let st = Stack::new("own-link", false, &[("A.md", "a\n")]).unwrap();
+    let notes = st.f.root.join("notes.git");
+    st.synced(&notes.to_string_lossy());
+    let link = st.f.root.join("link.git");
+    std::os::unix::fs::symlink(&notes, &link).unwrap();
+    st.publish_to(&link.to_string_lossy());
+    st.refused(&notes, "syncs with");
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_server_addresses_are_the_same_by_host_and_path() {
+    // the break: let `same_repository` in `own.rs` return `super::same_address(a, b)`
+    let same = |a: &str, b: &str| own::same_repository(a, Path::new("a"), b, Path::new("b"));
+    for (a, b) in [
+        ("git@host.example:a/b.git", "ssh://git@host.example/a/b"),
+        ("git@host.example:a/b.git", "https://host.example/a/b/"),
+        ("ssh://host.example:22/a/b", "ssh://other@host.example/a/b"),
+        ("https://host.example/a/b", "https://HOST.example:443/A/B.git"),
+        ("https://host.example:8443/a/b", "ssh://host.example/a/b"),
+        ("https://host.example/a/%62", "git@host.example:a/b"),
+        ("git://host.example/a/b", "https://host.example/a/b"),
+    ] {
+        assert!(same(a, b) && same(b, a), "{a} {b}");
+    }
+    for (a, b) in [
+        ("https://host.example/a/b", "https://host.example:8443/a/b"),
+        ("ssh://host.example:2222/a/b", "ssh://host.example/a/b"),
+        ("git@host.example:a/b", "git@other.example:a/b"),
+        ("git@host.example:a/b", "git@host.example:a/c"),
+        ("https://host.example/a/b", "https://host.example/b"),
+    ] {
+        assert!(!same(a, b) && !same(b, a), "{a} {b}");
+    }
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_a_copy_of_the_sync_repository_is_refused_and_no_branch_is_made() {
+    // the break: take the check with `holds_history` out of `own.rs`
+    let st = Stack::new("own-copy", false, &[("A.md", "a\n")]).unwrap();
+    st.synced(&st.f.root.join("notes.git").to_string_lossy());
+    // an empty target has nothing to lose
+    let copy = st.f.root.join("copy.git");
+    bare(&st.git, &copy);
+    run(&st.git, &st.f.dir, &["push", "--quiet", &copy.to_string_lossy(), "main"]);
+    st.publish_to(&copy.to_string_lossy());
+    st.refused(&copy, "own history");
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_an_older_branch_or_tag_of_the_vault_at_the_target_is_refused() {
+    // the break: take the check with `holds_history` out of `own.rs`
+    let st = Stack::new("own-older", false, &[("A.md", "a\n")]).unwrap();
+    st.synced(&st.f.root.join("notes.git").to_string_lossy());
+    run(&st.git, &st.f.dir, &["-c", "user.name=x", "-c", "user.email=x@x", "tag", "-a", "-m", "kept", "kept"]);
+    // another device pushed since: the newest commit of the branch is not known here
+    let other = st.f.root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    run(&st.git, &other, &["init", "--quiet"]);
+    commit(&st.git, &other, "From another device");
+    for (n, known) in ["HEAD:refs/heads/older", "HEAD:refs/tags/light", "refs/tags/kept:refs/tags/kept"].into_iter().enumerate() {
+        let target = st.f.root.join(format!("target{n}.git"));
+        bare(&st.git, &target);
+        run(&st.git, &other, &["push", "--quiet", &target.to_string_lossy(), "main"]);
+        run(&st.git, &st.f.dir, &["push", "--quiet", &target.to_string_lossy(), known]);
+        st.publish_to(&target.to_string_lossy());
+        st.refused(&target, "own history");
+    }
+}
+
+// spec: SITE-063, SITE-074
+#[test]
+fn site_063_the_publishes_of_a_site_go_through_also_when_the_vault_fetched_them() {
+    // the break: let `is_publish` in `own.rs` return false
+    let st = Stack::new("own-again", false, &[("A.md", "a\n")]).unwrap();
+    st.synced(&st.f.root.join("notes.git").to_string_lossy());
+    st.publish().unwrap();
+    st.publish().unwrap();
+    run(&st.git, &st.f.dir, &["fetch", "--quiet", &st.url(), BRANCH]);
+    st.publish().unwrap();
+    // the site of another vault asks as before, also when its commit is here
+    let other = Stack::new("own-again-other", false, &[("B.md", "b\n")]).unwrap();
+    other.publish_to(&st.url());
+    other.publish_as("tablet", true).unwrap();
+    assert!(matches!(st.publish(), Err(Failure::Takeover(_))));
+    run(&st.git, &st.f.dir, &["fetch", "--quiet", &st.url(), BRANCH]);
+    assert!(matches!(st.publish(), Err(Failure::Takeover(_))));
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_a_rule_that_leads_elsewhere_still_publishes() {
+    // the break: let `same_repository` in `own.rs` return true
+    let mut st = Stack::new("own-elsewhere", false, &[("A.md", "a\n")]).unwrap();
+    st.synced(&st.f.root.join("notes.git").to_string_lossy());
+    let url = st.url();
+    add_rule(&mut st.git, &url, "insteadOf", ELSEWHERE);
+    st.publish_to(ELSEWHERE);
+    st.publish().unwrap();
+    st.publish().unwrap();
+    assert!(st.remote_files().contains(&"content/a.md".to_string()));
+}
+
+// spec: SITE-063
+#[test]
+fn site_063_a_vault_repository_that_git_cannot_ask_publishes_nothing() {
+    // the break: take the call of `refuse_the_notes_repository` out of `publish.rs`
+    let st = Stack::new("own-unasked", false, &[("A.md", "a\n")]).unwrap();
+    // a `.git` that Shale does not trust: git is not run in it
+    std::fs::create_dir_all(st.f.dir.join(".git")).unwrap();
+    st.refused(&st.remote, "could not ask");
+}
+
+// spec: SITE-063
+#[cfg(unix)]
+#[test]
+fn site_063_a_damaged_commit_of_the_vault_at_the_target_publishes_nothing() {
+    // the break: take the check with `holds_history` out of `own.rs`
+    let st = Stack::new("own-damaged", false, &[("A.md", "a\n")]).unwrap();
+    st.synced(&st.f.root.join("notes.git").to_string_lossy());
+    let copy = st.f.root.join("copy.git");
+    bare(&st.git, &copy);
+    run(&st.git, &st.f.dir, &["push", "--quiet", &copy.to_string_lossy(), "main"]);
+    let id = run(&st.git, &st.f.dir, &["rev-parse", "HEAD"]);
+    let object = st.f.dir.join(".git").join("objects").join(&id[..2]).join(&id[2..]);
+    std::fs::remove_file(&object).unwrap();
+    std::fs::write(&object, b"not an object").unwrap();
+    st.publish_to(&copy.to_string_lossy());
+    st.refused(&copy, "vault's copy of a commit");
 }

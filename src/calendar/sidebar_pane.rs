@@ -25,7 +25,17 @@ pub(crate) const AGENDA_DAYS: i64 = 14;
 
 /// The height of a day of the month and of an event of the agenda, in points.
 const DAY_H: f32 = 24.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+fn day_h() -> f32 {
+    crate::fonts::px(DAY_H)
+}
 const EVENT_H: f32 = 22.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+fn event_h() -> f32 {
+    crate::fonts::px(EVENT_H)
+}
 /// The width of the column of times in the agenda.
 const TIME_W: f32 = 46.0;
 
@@ -160,21 +170,21 @@ impl CalendarPane {
         let busy: std::collections::HashSet<i64> = store.occurrences(start, last).iter().flat_map(|o| o.start_day().max(start)..=o.end_day().min(last)).collect();
         let w = ui.available_width();
         let cw = w / 7.0;
-        let (hr, _) = ui.allocate_exact_size(Vec2::new(w, 16.0), Sense::hover());
+        let (hr, _) = ui.allocate_exact_size(Vec2::new(w, crate::fonts::px(16.0)), Sense::hover());
         for i in 0..7 {
             let wd = if monday { i } else { (i + 6) % 7 };
-            ui.painter().text(Pos2::new(hr.min.x + cw * (i as f32 + 0.5), hr.center().y), Align2::CENTER_CENTER, &WEEKDAYS[wd][..2], crate::fonts::font(11.0), theme::palette().muted);
+            ui.painter().text(Pos2::new(hr.min.x + cw * (i as f32 + 0.5), hr.center().y), Align2::CENTER_CENTER, &WEEKDAYS[wd][..2], theme::body_font(), theme::palette().muted);
         }
         let today = t::today();
         let chosen = self.chosen_day();
-        let (grid, _) = ui.allocate_exact_size(Vec2::new(w, DAY_H * rows as f32), Sense::hover());
-        self.drag.month = Some(drag::MonthGeom { grid, cw, ch: DAY_H, first: start, rows });
+        let (grid, _) = ui.allocate_exact_size(Vec2::new(w, day_h() * rows as f32), Sense::hover());
+        self.drag.month = Some(drag::MonthGeom { grid, cw, ch: day_h(), first: start, rows });
         let mut pick = None;
         for i in 0..rows * 7 {
             let d = start + i;
-            let r = Rect::from_min_size(grid.min + Vec2::new(cw * (i % 7) as f32, DAY_H * (i / 7) as f32), Vec2::new(cw, DAY_H)).shrink(1.0);
+            let r = Rect::from_min_size(grid.min + Vec2::new(cw * (i % 7) as f32, day_h() * (i / 7) as f32), Vec2::new(cw, day_h())).shrink(1.0);
             let resp = ui.interact(r, ui.scope_id().with(("calendar-pane-day", d)), Sense::click());
-            let resp = crate::clickable::pointer(resp);
+            let resp = crate::clickable::ringed(ui, resp);
             rects.push((format!("calpane:day:{d}"), r));
             let p = ui.painter();
             if resp.hovered() {
@@ -196,7 +206,7 @@ impl CalendarPane {
             } else {
                 theme::palette().faint
             };
-            p.text(num_pos, Align2::CENTER_CENTER, civil_from_days(d).2.to_string(), crate::fonts::font(11.5), colour);
+            p.text(num_pos, Align2::CENTER_CENTER, civil_from_days(d).2.to_string(), theme::body_font(), colour);
             if busy.contains(&d) {
                 p.circle_filled(Pos2::new(r.center().x, r.max.y - 3.5), 2.0, theme::palette().accent);
                 rects.push((format!("calpane:busy:{d}"), r));
@@ -241,12 +251,13 @@ impl CalendarPane {
                 ""
             };
             ui.add_space(4.0);
-            ui.label(RichText::new(format!("{when}{}", t::long_date(d))).size(crate::fonts::px(12.5)).color(theme::palette().text_strong));
+            ui.label(RichText::new(format!("{when}{}", t::long_date(d))).color(theme::palette().text_strong));
             for o in day {
                 let Some(e) = store.event(o) else { continue };
                 let summary = if e.summary.is_empty() { "(no title)".to_string() } else { e.summary.clone() };
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), EVENT_H), Sense::click_and_drag());
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), event_h()), Sense::click_and_drag());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                crate::clickable::focus_ring(ui, &resp);
                 if resp.drag_started() {
                     // dragged out of the window it is imported, dropped on a day of the month it is moved (CAL-041, CAL-034)
                     if let Some(d) = CalDrag::new(store, o) {
@@ -267,8 +278,8 @@ impl CalendarPane {
                 } else {
                     t::hhmm(t::utc_to_local(o.start).1)
                 };
-                p.text(r.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, time, crate::fonts::font(11.0), theme::palette().muted);
-                p.text(r.left_center() + Vec2::new(8.0 + TIME_W, 0.0), Align2::LEFT_CENTER, &summary, crate::fonts::font(12.0), theme::palette().text);
+                p.text(r.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, time, theme::body_font(), theme::palette().muted);
+                p.text(r.left_center() + Vec2::new(8.0 + TIME_W, 0.0), Align2::LEFT_CENTER, &summary, theme::body_font(), theme::palette().text);
                 rects.push((format!("calpane:event:{summary}:{d}"), r));
                 if resp.clicked() {
                     clicked = Some(o.clone());

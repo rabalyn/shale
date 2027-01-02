@@ -87,7 +87,8 @@ impl ShaleApp {
     fn clicked_outside_peek(&self, ctx: &egui::Context) -> bool {
         let Some(peek) = self.boards.peek.as_ref() else { return false };
         let Some(at) = ctx.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }) else { return false };
-        let on_board = ctx.layer_id_at(at).is_none_or(|l| matches!(l.order, egui::Order::Background | egui::Order::Middle));
+        // (a notice is a `Middle` layer too, and a click on it is not one beside the peek, CFG-105)
+        let on_board = ctx.layer_id_at(at).is_none_or(|l| matches!(l.order, egui::Order::Background | egui::Order::Middle) && !crate::notice_stack::is_notice(ctx, l));
         on_board && !peek.rect.is_some_and(|r| r.contains(at))
     }
 
@@ -628,6 +629,10 @@ impl ShaleApp {
         if self.boards.view.dragging() {
             return;
         }
+        // (Esc in the menu of the title row closes the menu only)
+        if crate::clickable::menu_key::is_open(ui.ctx()) {
+            return;
+        }
         let Some(peek) = self.boards.peek.as_mut() else { return };
         // (Esc in the field of a blocker closes the field only, BOARD-044)
         // (Esc goes to the innermost layer: a picture shown fullscreen in the peek closes first, KEY-062)
@@ -638,7 +643,7 @@ impl ShaleApp {
         }
         let in_insert = peek.editor.vim_enabled && peek.editor.vim.mode != crate::vim::Mode::Normal;
         // (Esc in an open list of the form of a lane closes the list only)
-        if !in_insert && !crate::search_form::list_open(ui.ctx()) && crate::overlay::take_esc(ui.ctx(), egui::Id::unique("board-peek")) {
+        if !in_insert && !crate::search_form::list_open(ui.ctx()) && !egui::Popup::is_any_open(ui.ctx()) && crate::overlay::take_esc(ui.ctx(), egui::Id::unique("board-peek")) {
             self.close_peek();
         }
     }

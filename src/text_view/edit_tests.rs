@@ -184,7 +184,8 @@ fn edit_315_what_is_over_the_limit_or_not_shown_as_it_is_stays_read_only_the_che
 
 /// Tick until the reads of `bibs` are over.
 fn finish(bibs: &mut Bibliographies, vault: &Vault, busy: &Busy, wanted: &[&Path]) {
-    for _ in 0..1000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         bibs.tick(vault, busy, wanted, &|| {});
         if !bibs.running() {
             return;

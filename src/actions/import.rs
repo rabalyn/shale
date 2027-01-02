@@ -41,7 +41,7 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let lock = if ctx.global.dry_run { None } else { Some(ctx.exclusive_lock(&vault_root)?) };
     // the writes hold the lock on the vault's files too (SYNC-150): in the window the command waits in steps for a running job
     let tree = lock.as_ref().map(|l| l.tree(&ctx.cancel)).transpose()?;
-    let mut vault = Vault::open(&vault_root).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault_root.display())))?;
+    let mut vault = Vault::open_existing(&vault_root).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault_root.display())))?;
     let (mut items, mut problems) = import::items_from_paths(&paths);
     let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault_root)).value;
     let books = settings.book_folders();

@@ -86,6 +86,36 @@ fn clip_073_a_clip_for_the_dialog_stays_in_the_spool_until_confirmed_and_lands_w
     assert!(!dialog_is_open(&w.app) && w.app.clip_import.dialog.asking.is_none());
 }
 
+// spec: CLIP-073, CLIP-009
+#[test]
+fn clip_073_a_page_whose_note_failed_beside_something_that_was_imported_stays_in_the_spool_and_is_asked_again() {
+    let mut w = W::new("dialog-partly");
+    w.show_dialog(Some(true));
+    w.clip("A page");
+    w.until("the Import dialog", dialog_is_open);
+    // the folder of the note is a file: the note cannot be written; a picture beside it goes to the media folder
+    std::fs::write(w.a.join("Blocked"), "in the way").unwrap();
+    {
+        let Some(Modal::Import(d)) = &mut w.app.modal else { panic!() };
+        d.folder = "Blocked".into();
+        d.items.push(crate::import::media_item(crate::media::Kind::Image, "plan.png".into(), crate::import::MediaData::Bytes(b"PNG".to_vec())));
+    }
+    // the break: remove the spool file of every clip of the dialog
+    w.confirm();
+    assert_eq!(w.spooled(), 1, "the only copy of the page is still there");
+    // the same page is asked for again, and this time it becomes a note
+    w.until("the dialog of the page that is left", dialog_is_open);
+    {
+        let Some(Modal::Import(d)) = &mut w.app.modal else { panic!() };
+        assert_eq!(d.items.len(), 1);
+        assert!(matches!(&d.items[0].source, crate::import::Source::Clip { clip, .. } if clip.title == "A page"));
+        d.folder = "Reading".into();
+    }
+    assert!(!w.app.toasts.iter().any(|(t, _)| t == DISCARDED), "{:?}", w.app.toasts);
+    w.confirm();
+    assert_eq!((w.spooled(), w.notes_in("Reading")), (0, 1));
+}
+
 // spec: CLIP-073
 #[test]
 fn clip_073_cancelling_discards_the_clip_with_a_notice_and_several_clips_are_asked_one_after_the_other() {

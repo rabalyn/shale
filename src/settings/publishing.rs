@@ -8,6 +8,7 @@ use super::anchor::anchor;
 use crate::app::ShaleApp;
 use crate::busy;
 use crate::git::host::test_sync;
+use crate::i18n::tr;
 use crate::publish_rules::lists::Lists;
 use crate::site_export::job::{PUBLISH, PUBLISH_LOOK};
 use crate::site_export::publish::{self, local};
@@ -237,9 +238,14 @@ impl ShaleApp {
         let ready = typed_is_kept && publish::target(&self.vdata.settings.publish).is_ok();
         anchor(ui, "publishing.publish", |ui| {
             ui.horizontal(|ui| {
+                // the choice of the next publish, on unless it is turned off (SHAPE-113)
+                let mut notices = !self.publishing.box_off;
+                if ui.add_enabled(!self.busy.is_running(&PUBLISH), egui::Checkbox::new(&mut notices, tr("export-notices"))).changed() {
+                    self.publishing.box_off = !notices;
+                }
                 let b = ui.add_enabled_ui(ready, |ui| busy::ui::button(ui, &self.busy, &[&PUBLISH, &PUBLISH_LOOK], egui::Button::new("Publish"))).inner;
                 if b.on_hover_text("Write the site and push it to the address as one snapshot").clicked() {
-                    self.start_publish(false);
+                    self.press_publish();
                 }
                 if busy::ui::status(ui, &self.busy, &PUBLISH) {
                     let step = self.publishing.step.lock().map(|s| s.clone()).unwrap_or_default();

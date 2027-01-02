@@ -19,7 +19,23 @@ pub(super) fn vault(tag: &str, url: &str, files: &[(&str, &str)]) -> Fixture {
 }
 
 pub(super) fn go(git: &Git, f: &Fixture, base: &Path, take_over: bool) -> Result<Published, Failure> {
-    publish(git, &Request { vault: &f.dir, libraries: &[], base, device: "test device", take_over, checked: false, side: crate::one_state::Side::Window }, &Cancel::default(), &|_| {})
+    publish(
+        git,
+        &Request {
+            vault: &f.dir,
+            libraries: &[],
+            makers: &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()),
+            base,
+            device: "test device",
+            take_over,
+            without_notes: false,
+            checked: false,
+            notices: true,
+            side: crate::one_state::Side::Window,
+        },
+        &Cancel::default(),
+        &|_| {},
+    )
 }
 
 pub(super) fn with_lfs(st: &Stack) -> Git {
@@ -120,7 +136,7 @@ fn forgejo_env_publish_a_wrong_token_or_a_missing_repository_fails_in_plain_word
     // no token for the user the address names
     let nobody = vault("pub-nobody", &server().https_remote("nobody", "shale", &repo), &[("Open.md", "A note.\n")]);
     let Failure::Error(e) = go(&st.git, &nobody, &nobody.root.join("data"), false).unwrap_err() else { panic!("an error") };
-    assert_eq!(diagnose::diagnose(&e, &Facts::default()), Problem::Sign, "{e}");
+    assert_eq!(diagnose::diagnose(&e, &Facts::default()), Problem::NoLogin, "{e}");
 }
 
 // spec: SITE-074, SITE-072

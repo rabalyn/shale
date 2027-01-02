@@ -361,7 +361,8 @@ fn nav_082_the_term_of_the_sidebar_takes_its_prefix_and_its_soloed_tab() {
 
 /// Frames until the worker has answered the question of the view and the graph is made for it.
 fn answered(f: &mut Frames) {
-    for _ in 0..3000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         f.frame(vec![]);
         if !f.g.search.pending() {
             f.frame(vec![]);
@@ -579,7 +580,7 @@ fn link_083_typing_asks_the_worker_once_when_it_has_settled_and_the_graph_is_bui
         }
     });
     let answer = |f: &mut Frames| {
-        wakes.recv_timeout(Duration::from_secs(60)).expect("the search worker wakes the window (hang guard)");
+        wakes.recv_timeout(test_dir::HANG_GUARD).expect("the search worker wakes the window (hang guard)");
         f.frame(vec![]);
         assert!(!f.g.search.pending(), "the next frame takes the answer");
     };

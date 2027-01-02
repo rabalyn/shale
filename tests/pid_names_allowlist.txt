@@ -65,3 +65,6 @@ src/instance/start_tests.rs | assert_eq!(step, Step::StillRunning(Old::Updated(S
 src/extension/services/spool.rs | let aside = parent.join(format!("{marked}{}-{nanos}-{}" | production: a unique name for a spool that is renamed aside and removed
 src/program/brokered_tests.rs | let pid = std::process::id(); | test data: leftovers inside a TestDir must carry the name production gives them (SEC-104)
 src/git/lfs/transfer.rs | Ok(Temp(folder.join(format!("shale-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))))) | production code: the unique name of a download in the LFS folder (SYNC-250)
+src/sandbox/curl_revocation_tests.rs | rcgen::DnType::CommonName | test data: the name of a certificate authority, which Windows remembers from run to run, not a path
+src/sandbox/curl_revocation_tests.rs | {lists}.crl", std::process::id() | test data: the address of a list on the test server, which Windows remembers from run to run, not a path
+src/git/askpass_channel_tests.rs | lease.belongs_to(std::process::id(), job); | no folder name: the test tells the channel which process may ask for the login (SEC-122)

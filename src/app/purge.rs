@@ -125,14 +125,14 @@ pub(super) fn left_words(paths: &[String], remains: &[Remain]) -> Option<String>
     (!parts.is_empty()).then(|| parts.join(". "))
 }
 
-/// What is said when the vault's own history is done (`rest`) and the versions of held-back files are not.
+/// What is said when the vault's own history is done (`rest`) and the versions of held-back files, or what no branch holds (CHAT-590), are not.
 pub(super) fn held_left_words(rest: &Outcome, why: &str) -> String {
     let done = match rest {
         Outcome::Purged { pushed: true, .. } => "Removed deleted chat messages from the synced history and pushed it, but ",
         Outcome::Purged { .. } => "Removed deleted chat messages from the file history, but ",
         _ => "",
     };
-    format!("{done}the versions of held-back files on this computer could not be cleaned ({why}); the deletions stay queued and are tried again")
+    format!("{done}the versions outside of the branches on this computer could not be cleaned ({why}); the deletions stay queued and are tried again")
 }
 
 /// Is the run over (what it found is settled), or must the deletions be tried again? Only an error and a run that was cut off (it asked, or its last look still finds the text)
@@ -176,6 +176,11 @@ pub(crate) fn run_job_with(git: &Git, root: &Path, history_root: &Path, opts: &O
     if reds.is_empty() {
         let _ = purge::done(&dir, &[], crate::time::now());
         return Ok(Outcome::Clean);
+    }
+    // no rewrite of the history starts while a drive inside the vault is away: what is on it is not known, and the deletions stay queued (CHAT-586)
+    if let Err(e) = crate::git::drives::check(root) {
+        let _ = purge::done(&dir, &[], crate::time::now());
+        return Err(e);
     }
     if confirmed {
         gitsync::sync(git, root, opts, tree)?;
@@ -526,7 +531,7 @@ mod tests {
     }
 
     fn wait(app: &mut ShaleApp, ctx: &egui::Context) {
-        let end = Instant::now() + Duration::from_secs(30);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while app.sync.purge.running() {
             assert!(Instant::now() < end, "the purge ends");
             std::thread::sleep(Duration::from_millis(10));
@@ -568,12 +573,14 @@ mod tests {
         std::fs::create_dir_all(&place).unwrap();
         std::fs::write(place.join(history::WORKTREE_FILE), format!("{}\n", other.display())).unwrap();
         let lock = app.sync.tree.try_hold().expect("the files are free");
+        // (the steps above may have waited for a job of the window; only the look itself may not)
+        let waits = app.sync.tree.waits_here();
         app.sync.purge.now = true;
         app.purge_tick(&ctx);
         assert!(!app.sync.purge.running(), "nothing this time");
         assert!(app.sync.purge.now, "what was asked for is still to be done");
         assert_eq!(history::vault_id(&root), Some(id), "nothing was written");
-        assert_eq!(app.sync.tree.waits(), 0, "the window's thread never waited for the lock");
+        assert_eq!(app.sync.tree.waits_here(), waits, "the window's thread never waited for the lock");
         drop(lock);
     }
 
@@ -899,6 +906,150 @@ mod tests {
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("synced history")));
     }
 
+    /// Every ref of a repository with its commit.
+    fn refs(git: &Git, dir: &Path) -> String {
+        git.ok(dir, &["for-each-ref", "--format=%(refname) %(objectname)"].map(std::ffi::OsStr::new)).unwrap().text()
+    }
+
+    // spec: CHAT-586, SYNC-264
+    #[test]
+    fn chat_586_no_rewrite_of_the_history_starts_while_a_drive_is_away_and_the_queue_runs_when_it_is_back() {
+        // the break: take `drives::check` out of `run_job_with`: the first run rewrites the history
+        let (mut app, d) = test_app("purge-away");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let root = d.to_path_buf();
+        let far = root.join("Far");
+        let (git, history_root) = (app.sync.git.clone(), app.usage.places.history.clone());
+        let repo = history::locate(&git, &root, &history_root).unwrap();
+        history::ensure(&repo).unwrap();
+        std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+        std::fs::create_dir(&far).unwrap();
+        std::fs::write(far.join("Mine.md"), "my words\n").unwrap();
+        crate::git::drives::testing::mount(&far);
+        for text in [note(false), note(true)] {
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE), PathBuf::from("Far/Mine.md")]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let dir = purge::store_dir(&root).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        // the drive goes: an empty folder is at its place
+        crate::git::drives::testing::unmount(&far);
+        std::fs::remove_file(far.join("Mine.md")).unwrap();
+        let before = repo.run_for_test(&["rev-list", "--all"]);
+        for confirmed in [false, true] {
+            let why = run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, confirmed).unwrap_err();
+            assert!(why.contains("the folder \"Far\""), "{why}");
+            assert_eq!(repo.run_for_test(&["rev-list", "--all"]), before, "no commit was made or replaced");
+            assert_eq!(purge::pending(&dir).len(), 1, "it stays queued");
+        }
+        assert!(purge::last_run(&dir) > 0, "the next try waits for its hour");
+        // it is back
+        std::fs::write(far.join("Mine.md"), "my words\n").unwrap();
+        crate::git::drives::testing::mount(&far);
+        let out = run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false);
+        crate::git::drives::testing::unmount(&far);
+        assert!(matches!(&out, Ok(Outcome::Purged { .. })), "{out:?}");
+        assert!(purge::pending(&dir).is_empty() && repo.run_for_test(&["rev-list", "--all"]) != before);
+    }
+
+    /// A vault with a repository of its own that Shale uses, whose history holds the deleted message, with the deletion in the queue.
+    fn own_repo_scene(tag: &str) -> (ShaleApp, test_dir::TestDir, history::Repo, PathBuf) {
+        let (mut app, d) = test_app(tag);
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let root = d.to_path_buf();
+        app.sync.git.ok(&root, &["init", "--quiet"].map(std::ffi::OsStr::new)).unwrap();
+        crate::git::known::trust(&root).unwrap();
+        let repo = history::locate(&app.sync.git, &root, &app.usage.places.history).unwrap();
+        assert!(repo.git_dir.is_none(), "the vault's own repository");
+        std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let dir = purge::store_dir(&root).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        (app, d, repo, dir)
+    }
+
+    fn holds_secret(repo: &history::Repo) -> bool {
+        repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2")
+    }
+
+    /// Writes `text` into the repository as `git add` does, with no commit and no index that names it; returns its id.
+    fn write_loose(root: &Path, repo: &history::Repo, text: &str) -> String {
+        std::fs::write(root.join("loose.txt"), text).unwrap();
+        let id = repo.run_for_test(&["hash-object", "-w", "loose.txt"]).trim().to_string();
+        std::fs::remove_file(root.join("loose.txt")).unwrap();
+        id
+    }
+
+    // spec: CHAT-590
+    #[test]
+    fn chat_590_what_git_add_left_of_a_deleted_message_goes_and_everything_else_that_no_commit_names_stays() {
+        // the break: take the call of `loose::sweep` out of `purge::held_too`: the run says Purged and the text is still in `.git`
+        let (app, d, repo, dir) = own_repo_scene("purge-own-loose");
+        let root = d.to_path_buf();
+        // a version that only the add of a sync wrote: neither history has it
+        write_loose(&root, &repo, &note(true).replace("hello", "hello again"));
+        // (the break for this one: remove every blob that no ref reaches) what the person may want to get back, and a version of the note without the message's text
+        let mine = write_loose(&root, &repo, "my lost words\n");
+        let clean = write_loose(&root, &repo, &crate::note_rules::redact(&note(true).replace("hello", "hello once more"), EVENT).unwrap());
+        assert!(holds_secret(&repo));
+        let out = run_job(&app.sync.git, &root, &app.usage.places.history, &app.sync_options(), &app.sync.tree, false);
+        assert!(matches!(out, Ok(Outcome::Purged { .. })), "{out:?}");
+        assert!(purge::pending(&dir).is_empty() && !holds_secret(&repo));
+        for id in [mine, clean] {
+            assert_eq!(repo.run_for_test(&["cat-file", "-t", &id]).trim(), "blob", "it stays");
+        }
+    }
+
+    // spec: CHAT-590, CHAT-571
+    #[test]
+    fn chat_590_what_git_has_in_a_pack_is_said_and_not_called_done() {
+        // the break: in `loose::sweep` leave out the second `outside` and say nothing of `found`: the outcome is Purged without a word of what is left
+        let (app, d, repo, _dir) = own_repo_scene("purge-own-packed");
+        let root = d.to_path_buf();
+        repo.run_for_test(&["repack", "-a", "-d", "-k", "-q"]);
+        let out = run_job(&app.sync.git, &root, &app.usage.places.history, &app.sync_options(), &app.sync.tree, false);
+        assert!(holds_secret(&repo), "the pack is not touched");
+        let Ok(Outcome::Left { remains, .. }) = &out else { panic!("left: {out:?}") };
+        assert!(remains.iter().any(|r| r.note == NOTE && r.reason == purge::Reason::KeptByGit), "{remains:?}");
+    }
+
+    // spec: CHAT-586, CHAT-448
+    #[test]
+    fn chat_586_a_yes_to_the_synced_history_pushes_nothing_while_a_drive_is_away() {
+        // the break: take `drives::check` out of `run_job_with` **and** the look out of `gitsync::sync`: the branch of the remote is replaced
+        let (mut app, d) = test_app("purge-away-synced");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let git = app.sync.git.clone();
+        let (v, remote) = (d.join("vault"), d.join("remote.git"));
+        let far = v.join("Far");
+        let tree = crate::git::TreeLock::for_vault(&v);
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(v.join(NOTE).parent().unwrap()).unwrap();
+        std::fs::create_dir(&far).unwrap();
+        git.ok(&remote, &["init", "--quiet", "--bare"].map(std::ffi::OsStr::new)).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
+        std::fs::write(far.join("Mine.md"), "my words\n").unwrap();
+        std::fs::write(v.join(NOTE), note(true)).unwrap();
+        crate::git::drives::testing::mount(&far);
+        assert!(gitsync::sync(&git, &v, &app.sync_options(), &tree).unwrap().pushed);
+        let dir = purge::store_dir(&v).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        crate::git::drives::testing::unmount(&far);
+        std::fs::remove_file(far.join("Mine.md")).unwrap();
+        let before = (refs(&git, &v), refs(&git, &remote));
+        assert!(before.1.contains("refs/heads/"), "{}", before.1);
+        let why = run_job(&git, &v, &app.usage.places.history, &app.sync_options(), &tree, true).unwrap_err();
+        assert!(why.contains("the folder \"Far\""), "{why}");
+        assert_eq!((refs(&git, &v), refs(&git, &remote)), before, "nothing was rewritten or pushed");
+        assert_eq!(purge::pending(&dir).len(), 1);
+    }
+
     // spec: CHAT-578, CHAT-571, CHAT-447
     #[test]
     fn chat_578_a_note_that_could_not_be_cleaned_stays_in_the_report_through_the_run_of_the_queue_and_a_restart_once_and_no_status_says_clean() {
@@ -924,7 +1075,7 @@ mod tests {
         // the deletion is followed in the window: the steps run, what failed is in the report, the deletion is queued all the same
         for _ in 0..2 {
             let vault = app.vault.as_mut().unwrap();
-            let mut io = super::super::chat_archive::AppIo { vault, notes: &mut app.notes, undo: &mut app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
+            let mut io = crate::app::chat_archive::app_io!(app, vault, Some(crate::git::TreeGuard::shared_test()));
             crate::chat::archive::purge::after_deletion(&mut io, Path::new(NOTE), EVENT, "The password is hunter2").unwrap();
         }
         let dir = purge::store_dir(&root).unwrap();

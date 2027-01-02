@@ -8,6 +8,7 @@
 
 use super::{docx_look, front, yaml, Item, Options, Source};
 use crate::git::TreeGuard;
+use crate::media::take_back::{self, Put};
 use crate::proc_run::{self, Ending};
 use crate::vault::{rel_to_string, Vault};
 use std::collections::HashSet;
@@ -152,8 +153,39 @@ pub struct Prepared {
 pub struct Placed {
     /// pandoc's Markdown, with the paths of the pictures where they are
     pub text: String,
-    pub folder: Option<PathBuf>,
     pub original: Option<PathBuf>,
+    /// what the commit put into the vault, for the undo when the note cannot be written
+    pub(super) made: Made,
+}
+
+/// The files and the folders (absolute) that a commit put into the vault.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Made {
+    files: Vec<Put>,
+    pub(super) folders: Vec<PathBuf>,
+}
+
+impl Made {
+    /// What `place_folder(from, to)` will make: read from the temporary folder, so that it is what Shale wrote, whatever happens at `to`.
+    fn of(from: &Path, to: &Path) -> std::io::Result<Made> {
+        let mut made = Made { files: Vec::new(), folders: vec![to.to_path_buf()] };
+        let mut todo = vec![(from.to_path_buf(), to.to_path_buf())];
+        while let Some((from, to)) = todo.pop() {
+            for entry in std::fs::read_dir(&from)? {
+                let entry = entry?;
+                let path = to.join(entry.file_name());
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    made.folders.push(path.clone());
+                    todo.push((entry.path(), path));
+                } else if kind.is_file() {
+                    let (sha256, size) = crate::media::dedup::hash_file(&entry.path())?;
+                    made.files.push(Put { path, size, sha256 });
+                }
+            }
+        }
+        Ok(made)
+    }
 }
 
 impl Prepared {
@@ -161,7 +193,7 @@ impl Prepared {
     /// is taken meanwhile is numbered on, and the paths in the text follow. They are in place whole or not at all, and no folder is made when they are not.
     pub fn commit(&self, tree: &TreeGuard, root: &Path) -> Result<Placed, String> {
         tree.covers(root).map_err(|e| e.to_string())?;
-        let same = Placed { text: self.text.clone(), folder: self.folder.clone(), original: self.original.clone() };
+        let same = Placed { text: self.text.clone(), original: self.original.clone(), made: Made::default() };
         let Some(temp) = self.temp.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(same) };
         let placed = match &self.folder {
             Some(provisional) => self.place(root, &temp, provisional),
@@ -184,12 +216,13 @@ impl Prepared {
                 name = import_folder_name(&self.stem, |n| month_abs.join(n).exists());
             }
             let target = month.join(&name);
-            if let Err(e) = std::fs::create_dir_all(&month_abs) {
+            if let Err(e) = crate::fsutil::make_dirs_in(root, &month_abs) {
                 remove_empty_above(&month_abs, made);
                 return Err(fail(e, &month));
             }
-            match move_folder(&temp.join("files"), &root.join(&target)) {
-                Ok(()) => return Ok(self.placed_at(provisional, &target)),
+            let files = temp.join("files");
+            match Made::of(&files, &root.join(&target)).and_then(|made| place_folder(&files, &root.join(&target)).map(|()| made)) {
+                Ok(made) => return Ok(self.placed_at(provisional, &target, made)),
                 // the name was taken a moment ago: the next free one
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => name = import_folder_name(&self.stem, |n| n == name || month_abs.join(n).exists()),
                 Err(e) => {
@@ -203,11 +236,11 @@ impl Prepared {
     }
 
     /// The text and paths for the folder `target`, when the text was made for `provisional`.
-    fn placed_at(&self, provisional: &Path, target: &Path) -> Placed {
+    fn placed_at(&self, provisional: &Path, target: &Path, made: Made) -> Placed {
         let (old, new) = (rel_to_string(provisional), rel_to_string(target));
         let text = if old == new { self.text.clone() } else { self.text.replace(&format!("![[{old}/"), &format!("![[{new}/")) };
         let original = self.original.as_ref().and_then(|o| o.file_name()).map(|n| target.join(n));
-        Placed { text, folder: Some(target.to_path_buf()), original }
+        Placed { text, original, made }
     }
 }
 
@@ -240,20 +273,19 @@ fn remove_empty_above(month_abs: &Path, made: bool) {
     }
 }
 
-/// Move the folder `from` to `to`, which must not exist: a rename, and across disks (the temporary folder is outside the vault) a copy beside `to` that is
-/// whole before it takes its name; `from` stays for the caller to remove, so nothing of it is lost before the copy is whole.
-fn move_folder(from: &Path, to: &Path) -> std::io::Result<()> {
-    match crate::fsutil::rename_noreplace(from, to) {
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            let part = to.with_file_name(format!(".{}.copying", to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-            let done = copy_folder(from, &part).and_then(|()| crate::fsutil::rename_noreplace(&part, to));
-            if done.is_err() {
-                let _ = std::fs::remove_dir_all(&part);
-            }
-            done
-        }
-        other => other,
+/// Put the folder `from` (the temporary one, outside the vault) at `to`, which must not exist: a copy beside `to` that is whole before it takes its name; `from` stays
+/// for the caller to remove, so nothing of it is lost before the copy is whole. Never a rename of `from` itself: on Windows a moved file keeps the permissions of the
+/// folder it was made in, and the pictures would not have those of the vault (SYNC-151).
+pub(super) fn place_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
     }
+    let part = to.with_file_name(format!(".{}.copying", to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let done = copy_folder(from, &part).and_then(|()| crate::fsutil::rename_noreplace(&part, to));
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    done
 }
 
 /// Copy the folder `from` with everything in it to the new folder `to`: files and folders only.
@@ -473,7 +505,7 @@ pub fn note_text(p: &Prepared, placed: &Placed, lift: bool, tags: &[String]) -> 
 }
 
 /// Make the note of a Word item (IMP-035): the files of its folder are put in place under the lock on the vault's files, then the note
-/// is written; when that fails the folder is taken out again. Returns the note's path. The lock is the caller's (`tree`); a caller
+/// is written; when that fails the files and the folder are taken out again, but for what was changed or added there meanwhile, which is named. Returns the note's path. The lock is the caller's (`tree`); a caller
 /// that has none (a test) tries it here: a lock that is busy is an error, and nothing is made.
 pub fn import_item(tree: &crate::git::TreeGuard, vault: &mut Vault, it: &Item, o: &Options) -> Result<PathBuf, String> {
     let Source::Docx { name, path, pandoc: Some(pandoc), lift, ready } = &it.source else { unreachable!("only Word items with pandoc come here") };
@@ -495,10 +527,9 @@ pub fn import_item(tree: &crate::git::TreeGuard, vault: &mut Vault, it: &Item, o
     match tracing::info_span!("flow.import_docx.write_note", peer = "vault").in_scope(|| vault.create_file(tree, &rel, &text)) {
         Ok(r) => Ok(r),
         Err(e) => {
-            if let Some(f) = &placed.folder {
-                let _ = std::fs::remove_dir_all(vault.root.join(f));
-            }
-            Err(format!("could not write the note for “{name}”: {e}"))
+            // only what the commit put there and nobody changed since (#1878)
+            let left = take_back::take_back(&vault.root, &placed.made.files, &placed.made.folders);
+            Err(format!("could not write the note for “{name}”: {e}; {}", take_back::words(&left, "nothing of it was imported")))
         }
     }
 }

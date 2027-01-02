@@ -184,6 +184,7 @@ impl Picker {
 
 /// The keys every list window of the app reads (NAV-049): the actions of the scope
 /// `Scope::ListWindow` of the keymap, by default ↓ / Ctrl+J, ↑ / Ctrl+K, Enter and Esc.
+#[derive(Default)]
 pub struct ListKeys {
     pub down: bool,
     pub up: bool,
@@ -300,9 +301,9 @@ struct Frame<'a> {
 /// Why the list is empty: the search failed because of an error in Shale (CRASH-012), or nothing was found.
 fn empty_list_line(ui: &mut Ui, results: &Results) {
     if results.failed() {
-        ui.label(RichText::new(crate::i18n::tr("search-failed-list")).color(theme::palette().link_missing).size(12.5));
+        ui.label(RichText::new(crate::i18n::tr("search-failed-list")).color(theme::palette().link_missing));
     } else if results.hits().is_empty() && results.is_made() {
-        ui.label(RichText::new("Nothing found").color(theme::palette().muted).size(12.5));
+        ui.label(RichText::new("Nothing found").color(theme::palette().muted));
     }
 }
 
@@ -323,7 +324,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
             let box_id = egui::Id::unique("picker-box");
             let in_form = everything && f.p.form_open && ui.memory(|m| m.focused()).is_some_and(|id| id != box_id);
             // (Tab is no focus change here: the field keeps it for the keys of the sources)
-            let edit = egui::TextEdit::singleline(&mut f.p.query).id(box_id).hint_text(f.p.source.hint()).font(FontId::proportional(16.0)).lock_focus(true);
+            let edit = egui::TextEdit::singleline(&mut f.p.query).id(box_id).hint_text(f.p.source.hint()).font(theme::body_font()).lock_focus(true);
             // (the search of everything underlines what is wrong with the query, QUERY-008, and has the ⚙ button of the form, QUERY-027)
             let (r, gear) = {
                 let mut layouter = search_sources::error_layouter(&mut f.p.check, cfg.prefixes(), Some(16.0));
@@ -379,7 +380,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
                     hint = format!("{hint} · {more}");
                 }
             }
-            theme::prose(ui, RichText::new(hint).color(theme::palette().muted).size(11.5));
+            theme::prose(ui, RichText::new(hint).color(theme::palette().muted));
             if everything {
                 let listed = Query::picker(&f.p.query).with_sources(cfg.prefixes(), f.p.filter.shown(cfg.selection())).listed();
                 let bar = Bar { counts: f.p.results.counts(), limit: search_all::GROUP_LIMIT, mail_open: data.mail.is_some(), chat_open: data.chat_open(), listed, prefixed, searching: f.p.results.is_pending() };
@@ -415,7 +416,7 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
                 if h.group != last {
                     last = h.group;
                     if let Some((_, text)) = headers.iter().find(|(g, _)| *g == last) {
-                        ui.label(RichText::new(text).color(theme::palette().muted).size(12.0));
+                        ui.label(RichText::new(text).color(theme::palette().muted));
                     }
                 }
                 // the title as a job (made once per hit, NAV-056), then the detail
@@ -544,7 +545,7 @@ mod tests {
 
     /// Refresh until the worker has answered (the picker is asked every frame in the window).
     fn wait_for_list(p: &mut Picker, ctx: &Ctx, w: &mut SearchWorker, cfg: &SearchConfig) {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while p.results.is_pending() {
             p.refresh(ctx, w, false, cfg);
             assert!(std::time::Instant::now() < end, "the worker never answered");
@@ -621,7 +622,7 @@ mod tests {
         assert!(!p.refresh(&ctx, &mut w, false, &cfg), "a prefix alone is nothing to search for: the empty list is made without the worker");
         assert!(!p.results.is_pending() && p.listed().is_empty() && p.results.is_made());
         // (the answer of the query that was on its way is dropped, not listed)
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while w.busy() {
             w.begin_frame(&egui::Context::default());
             assert!(std::time::Instant::now() < end);

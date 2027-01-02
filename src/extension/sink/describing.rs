@@ -70,6 +70,12 @@ impl Describing {
         false
     }
 
+    /// The lines are the answer for the newest settings: they do not change until something is typed.
+    #[cfg(test)]
+    pub fn is_answered(&self) -> bool {
+        self.inflight.is_none() && self.answered == Some(self.seq)
+    }
+
     /// The vault is being left: the request in flight is asked to stop.
     pub fn stop(&self) {
         if let Some(flight) = &self.inflight {

@@ -32,7 +32,7 @@ pub(super) fn extras() -> Vec<Extra> {
     let tab = SettingsTab::Addon(key());
     let described = |name: &str| crate::config::text::description(&["clipper".to_string(), name.to_string()]).unwrap_or("");
     let target = format!("web clipper browser extension saved pages clip vault folder {} {}", described("vault"), described("folder"));
-    let row = |id: &str, label: &str, help: String| Extra { id: id.to_string(), tab, label: label.to_string(), help };
+    let row = |id: &str, label: &str, help: String| Extra { id: id.to_string(), tab, label: label.to_string(), help, also: String::new() };
     vec![
         row(TARGET, "Clip target of the web clipper", target),
         row(DIALOG, "Show the Import dialog for saved web pages", "web clipper browser extension save to vault dialog folder tags file name".to_string()),

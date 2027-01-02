@@ -237,6 +237,18 @@ pub mod feature {
     pub const ITEM_WRITE: &str = "item-write";
     /// The action `collections` of `invoke` and the `color` and `url` of a `Collection` (EXT-192).
     pub const COLLECTION_DISCOVERY: &str = "collection-discovery";
+
+    /// The manifest's `[shared_lists]` and the methods `lists/overview` and `lists/read` (EXT-561, #1780, ADR-0091). Used only when both sides list it; within a major
+    /// it changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const SHARED_LISTS: &str = "shared-lists";
+
+    /// The methods `lists/write` and `lists/look` and the manifest's `[[shared_lists.write]]` (EXT-593, #1797). Used only when both sides list it; within a major it
+    /// changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const SHARED_LISTS_WRITE: &str = "shared-lists-write";
+
+    /// The manifest's `languages` and texts as keys, common words and content (EXT-577, EXT-578, #1230, ADR-0092). The forms other than plain text are sent only when
+    /// both sides list it; within a major it changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const TEXTS: &str = "texts";
 }
 
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.

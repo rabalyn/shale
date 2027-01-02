@@ -58,7 +58,7 @@ pub fn summary(tasks: &[TaskInfo]) -> String {
 }
 
 /// The indicator of work in the background, drawn with its top right corner at `top_right` (the
-/// top right of the editor pane's body, just below its tab bar and header) plus a small indent, which is the gap below them: a spinner and the text of the task, or the
+/// top right of the editor pane's body, just below its tab bar and header, and over a note below its bars) plus a small indent, which is the gap below them: a spinner and the text of the task, or the
 /// number of tasks. Hovering it, or a click that pins it open, lists the tasks with how long they
 /// run and Cancel where the work can stop. Nothing is drawn while nothing runs (JOB-007).
 pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {

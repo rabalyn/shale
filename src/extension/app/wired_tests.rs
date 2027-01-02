@@ -63,7 +63,7 @@ fn started(f: &mut Fixture, id: &str, sends: Vec<Message>) -> Vec<String> {
 
 /// The add-on sends what it was given, and the app takes it in.
 fn invoke(f: &mut Fixture, id: &str, enabled: &[String]) -> Vec<Post> {
-    f.app.hosts[id].host.request(methods::INVOKE, json!({})).wait(Duration::from_secs(60)).expect("an answer in time").expect("an answer that is not an error");
+    f.app.hosts[id].host.request(methods::INVOKE, json!({})).wait(test_dir::HANG_GUARD).expect("an answer in time").expect("an answer that is not an error");
     f.app.pump(enabled)
 }
 
@@ -346,10 +346,10 @@ fn ext_180_a_request_that_waits_for_the_helper_starts_it_and_goes_out_when_it_is
     assert_eq!((link.status(), link.generation()), (Status::Stopped, 0), "nothing is started by making the link");
     let pending = link.request(methods::PING, json!({}));
     serve_until(&mut f, &link, &enabled, "the helper to run", |l| l.status() == Status::Running);
-    assert!(pending.wait(Duration::from_secs(60)).expect("an answer in time").is_ok(), "the request that waited was answered by the helper");
+    assert!(pending.wait(test_dir::HANG_GUARD).expect("an answer in time").is_ok(), "the request that waited was answered by the helper");
     assert_eq!(link.generation(), 1, "one start");
     // a request after that goes straight to the helper
-    assert!(link.request(methods::PING, json!({})).wait(Duration::from_secs(60)).expect("an answer in time").is_ok());
+    assert!(link.request(methods::PING, json!({})).wait(test_dir::HANG_GUARD).expect("an answer in time").is_ok());
     f.app.pump(&[]);
 }
 
@@ -372,7 +372,7 @@ fn ext_172_a_restart_stops_the_helper_and_starts_it_again_with_the_requests_afte
     let after = link.request(methods::PING, json!({}));
     serve_until(&mut f, &link, &enabled, "the second start", |l| l.generation() >= 2 && l.status() == Status::Running);
     assert_eq!(link.generation(), 2, "a start of a new host is one more, however quick it was");
-    assert!(after.wait(Duration::from_secs(60)).expect("an answer in time").is_ok(), "the request that was made after the restart went to the new helper");
+    assert!(after.wait(test_dir::HANG_GUARD).expect("an answer in time").is_ok(), "the request that was made after the restart went to the new helper");
     f.app.pump(&[]);
 }
 
@@ -442,7 +442,7 @@ fn ext_180_a_helper_that_is_switched_off_is_not_started_and_what_waits_is_answer
     let link = AddonLink::new("linkoff");
     let pending = link.request(methods::PING, json!({}));
     f.app.serve_chat(&link, &[], &waker());
-    let why = pending.wait(Duration::from_secs(60)).expect("an answer in time").unwrap_err().message;
+    let why = pending.wait(test_dir::HANG_GUARD).expect("an answer in time").unwrap_err().message;
     assert!(why.contains("switched off"), "{why}");
     assert_eq!(link.status(), Status::Stopped);
     assert!(f.app.status("linkoff").is_none(), "nothing runs that the person switched off");

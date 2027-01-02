@@ -163,9 +163,9 @@ pub enum Strip {
 pub fn saved_strip(ui: &mut Ui, saved: &(PathBuf, String), rects: &mut Vec<(String, Rect)>) -> Option<Strip> {
     let mut out = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(&saved.1).size(12.5).color(theme::palette().muted));
+        ui.label(RichText::new(&saved.1).color(theme::palette().muted));
         let name = crate::markdown::strip_md_ext(&saved.0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string();
-        let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(format!("Open {name}")).size(12.5).color(theme::palette().link)).frame(false)));
+        let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(format!("Open {name}")).color(theme::palette().link)).frame(false)));
         rects.push(("saved-open".into(), r.rect));
         if r.clicked() {
             out = Some(Strip::Open(saved.0.clone()));
@@ -204,7 +204,7 @@ pub fn strips(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(
 pub fn waiting_strip(ui: &mut Ui, line: &str, rects: &mut Vec<(String, Rect)>) -> bool {
     let mut cancel = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(line).size(12.5).color(theme::palette().muted));
+        ui.label(RichText::new(line).color(theme::palette().muted));
         let r = crate::clickable::pointer(ui.small_button("Cancel"));
         rects.push(("waiting-cancel".into(), r.rect));
         cancel = r.clicked();
@@ -335,7 +335,7 @@ pub fn list_menu(ui: &mut Ui, f: &ListFacts, room: &str, rects: &mut Vec<(String
     };
     entry(ui, "ctx-auto", format!("{}Archive this room automatically", if f.auto_on { "✓ " } else { "" }), ListMenu::ToggleAuto);
     ui.separator();
-    ui.label(muted("Save attachments").size(12.0));
+    ui.label(muted("Save attachments"));
     let account = format!("As the account ({})", if f.account_attachments { "on" } else { "off" });
     // the setting is kept with the room's automatic archive, so a room that is not archived has none to set
     ui.add_enabled_ui(f.auto_on, |ui| {
@@ -395,7 +395,7 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
     let counts = (loaded.len(), from_notes.len());
     let (hits, total) = search::room_hits(loaded, from_notes, search::LIMIT + st.archive.search_reach.further);
     if !st.archive.search.trim().is_empty() {
-        ui.label(muted(format!("{total} found: {} in the messages loaded in this window, {} in the saved notes of this room", counts.0, counts.1)).size(12.0));
+        ui.label(muted(format!("{total} found: {} in the messages loaded in this window, {} in the saved notes of this room", counts.0, counts.1)));
     }
     let rest = if total > hits.len() {
         Rest::More
@@ -418,8 +418,8 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
                     search::RoomHit::Loaded(h) => format!("{} · {}", super::super::item_ui::stamp(h.ts), who),
                     search::RoomHit::Note(_) => format!("{} · {} · note", when_text(&stamp), who),
                 };
-                ui.label(RichText::new(label).size(12.0).color(theme::palette().muted));
-                let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(&snippet).size(13.0).color(theme::palette().link)).frame(false)));
+                ui.label(RichText::new(label).color(theme::palette().muted));
+                let r = crate::clickable::pointer(ui.add(egui::Button::new(RichText::new(&snippet).color(theme::palette().link)).frame(false)));
                 rects.push((key, r.rect));
                 if r.clicked() {
                     clicked = Some(h.clone());
@@ -446,8 +446,8 @@ pub fn banner(ui: &mut Ui, rects: &mut Vec<(String, Rect)>) {
     let red = Color32::from_rgb(200, 40, 40);
     let r = egui::Frame::new().fill(Color32::from_rgb(90, 20, 20)).stroke(egui::Stroke::new(2.0, red)).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("SAVED CHATS ARE STORED AS PLAIN TEXT IN YOUR VAULT").strong().size(15.0).color(Color32::from_rgb(255, 150, 150)));
-        ui.label(RichText::new("End-to-end encrypted messages are decrypted when they are saved: the notes hold their text unencrypted, in the vault, in its sync, history and backups, and in everything that reads the vault (the search, a published site). Full-disk encryption is what protects them. Nothing is saved before you agree, and withdrawing the consent stops the automatic archive but deletes no note.").color(theme::palette().text).size(12.5));
+        ui.label(RichText::new("SAVED CHATS ARE STORED AS PLAIN TEXT IN YOUR VAULT").strong().size(theme::subheading_size()).color(Color32::from_rgb(255, 150, 150)));
+        ui.label(RichText::new("End-to-end encrypted messages are decrypted when they are saved: the notes hold their text unencrypted, in the vault, in its sync, history and backups, and in everything that reads the vault (the search, a published site). Full-disk encryption is what protects them. Nothing is saved before you agree, and withdrawing the consent stops the automatic archive but deletes no note.").color(theme::palette().text));
     });
     rects.push(("archive-banner".into(), r.response.rect));
 }

@@ -48,7 +48,7 @@ pub fn show(ui: &mut Ui, segments: &[Segment], text: Color32, vault: &Vault, fro
                 let r = r.on_hover_ui(|ui| {
                     ui.label(RichText::new(tip).color(colour));
                     if let Some(h) = vault.link_hint(target, Some(from)) {
-                        ui.label(RichText::new(&h).small().color(theme::palette().text));
+                        ui.label(RichText::new(&h).color(theme::palette().text));
                     }
                 });
                 if r.clicked() || r.middle_clicked() {
@@ -61,7 +61,7 @@ pub fn show(ui: &mut Ui, segments: &[Segment], text: Color32, vault: &Vault, fro
                 crate::text_select::gather(ui.ctx(), r.rect, None, label);
                 let r = r.on_hover_ui(|ui| {
                     ui.label(RichText::new(url).color(theme::palette().link));
-                    ui.label(RichText::new("Opens in your browser").small().color(theme::palette().muted));
+                    ui.label(RichText::new("Opens in your browser").color(theme::palette().muted));
                 });
                 if r.clicked() || r.middle_clicked() {
                     clicked = Some(Click::Url(url.clone()));

@@ -447,3 +447,17 @@ fn sync_160_a_formula_svg_is_not_written_without_the_lock_and_a_latex_insert_nee
     assert!(!root.join("z_media").exists(), "nothing was written");
     assert!(insert(None, &root, Path::new("n.md"), &p, &req(How::Latex, "x", false), DATE).is_ok());
 }
+
+// spec: EDIT-506
+// Break: let `follow` keep the ranges of the old text, or move `range` without `tex`.
+#[test]
+fn edit_506_a_place_follows_its_formula_into_the_note_as_it_is_now() {
+    let opened = place("a $y$ b\n", 3);
+    let now = "---\nmodified: 1\n---\na $y$ b\n";
+    let there = opened.follow(now).expect("the same place");
+    assert_eq!((there.text.as_str(), there.sel.clone()), (now, 23..23));
+    assert!(matches!(&there.at, At::Formula { tex, range, .. } if *tex == (23..24) && *range == (22..25)), "{:?}", there.at);
+    assert!(opened.follow("a $w$ b\n").is_none(), "other bytes there");
+    let cursor = place("ab", 1).follow("x\nab").expect("moved with the end");
+    assert!(matches!(cursor.at, At::Cursor(3)), "{:?}", cursor.at);
+}

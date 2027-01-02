@@ -177,7 +177,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
             ui.add(egui::Label::new(line).wrap());
         }
         for note in &done.summary.notes {
-            ui.add(egui::Label::new(egui::RichText::new(note).size(12.0).color(theme::palette().muted)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(note).color(theme::palette().muted)).wrap());
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {

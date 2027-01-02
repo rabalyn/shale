@@ -3,7 +3,7 @@
 # keyring and adds (EXT-135). It ships switched on, so the push is there as the export was before it became an add-on; the sink is off for every vault until
 # its switch is turned on.
 id = "xwiki"
-version = "0.9.0"
+version = "0.10.1"
 default_enabled = true
 # the name the host shows
 name = "XWiki"
@@ -25,7 +25,7 @@ choose = "publish_rules"
 note_property = "xwiki"
 reads = ["notes", "files"]
 cli_alias = "xwiki"
-# the host asks `sink/describe` and draws the line "Example: Main / … / My note" under the fields (XWIKI-057, EXT-150)
+# the host asks `sink/describe` and draws the line "Example: Main / … / My note" below the buttons (XWIKI-057, EXT-150)
 describe = true
 # the host may ask `sink/review` before a push: what each page would become, and the pages a push refuses, for the window of XWIKI-179 (EXT-328)
 review = true

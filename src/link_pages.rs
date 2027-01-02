@@ -68,7 +68,7 @@ impl Rest {
     /// Draws the muted last line; one that can be asked for is a button. True when it was pressed.
     pub fn show(self, ui: &mut egui::Ui) -> bool {
         let Some(line) = self.line() else { return false };
-        let words = egui::RichText::new(line).small().color(crate::theme::palette().muted);
+        let words = egui::RichText::new(line).color(crate::theme::palette().muted);
         if !self.can_ask() {
             ui.label(words);
             return false;

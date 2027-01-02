@@ -67,7 +67,7 @@ pub(super) fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 /// Write a note as a kind of the tuda set; the note is `Plan.md` of a vault that has `files` too.
-pub(super) fn doc_with(text: &str, kind_id: &str, opts: &ExportOptions, given: &[(&str, &str)], files: &[(&str, &[u8])]) -> Result<Document, String> {
+pub(crate) fn doc_with(text: &str, kind_id: &str, opts: &ExportOptions, given: &[(&str, &str)], files: &[(&str, &[u8])]) -> Result<Document, String> {
     let (v, _dir) = temp_vault("doc", &[&[("Plan.md", text.as_bytes())][..], files].concat());
     let set = tuda_set(SetSettings { accent: "9c".into(), ..SetSettings::default() });
     let out = write(&Request { vault: &v, rel: Path::new("Plan.md"), text, opts, set: &set, kind: kind(&set, kind_id), fields: &fields(given), fonts: None });

@@ -681,6 +681,164 @@ fn sync_141_a_picture_added_in_one_unpushed_commit_and_changed_in_a_later_one_is
     assert_eq!(held.iter().filter(|f| f.path == "z_media/new.png" && matches!(f.why, guard::Why::LinkedUnknown(_))).count(), 2);
 }
 
+// A note that cannot be read and names files (#1823, #1832)
+
+/// A damaged note (not UTF-8, so it cannot be read) with `body` after its damaged line.
+fn damaged_with(body: &str) -> Vec<u8> {
+    [DAMAGED, body.as_bytes()].concat()
+}
+
+/// Why a sync held `path`, if it did.
+fn why_held(r: &Report, path: &str) -> Option<guard::Why> {
+    r.blocked.iter().find(|f| f.path == path).map(|f| f.why.clone())
+}
+
+fn unknown(note: &str) -> Option<guard::Why> {
+    Some(guard::Why::LinkedUnknown(note.into()))
+}
+
+// spec: SYNC-141, #1823, #1832
+#[test]
+fn sync_141_an_unreadable_note_in_any_folder_holds_the_new_picture_it_names_also_when_a_readable_note_links_it() {
+    for (tag, bad) in [("guard-unread-outside", "Garden/Bad.md"), ("guard-unread-private", "addons/Zammad/Bad.md")] {
+        let env = Env::new(tag);
+        let remote = env.bare();
+        let v = env.vault("vault", &remote);
+        write_bytes(&v, bad, &damaged_with("![[z_media/new.png]] ![[z_media/shown.png]]\n"));
+        write(&v, "Note.md", "![[z_media/shown.png]] ![[z_media/free.png]]\n");
+        for f in ["z_media/new.png", "z_media/shown.png", "z_media/free.png"] {
+            write(&v, f, &format!("picture {f}"));
+        }
+        let r = sync_with(&env, &v, &private_opts(&env));
+        assert_eq!((why_held(&r, "z_media/new.png"), why_held(&r, "z_media/shown.png"), why_held(&r, "z_media/free.png")), (unknown(bad), unknown(bad), None), "{bad}");
+        assert!(r.pushed && !remote_files(&env, &remote).iter().any(|f| f == "z_media/shown.png"), "{bad}");
+    }
+    let words = guard::Why::LinkedUnknown("Garden/Bad.md".into()).words();
+    assert!(words.contains("the note “Garden/Bad.md”") && !words.contains("private"), "{words}");
+}
+
+// spec: SYNC-141, #1823
+#[test]
+fn sync_141_a_committed_picture_that_an_unreadable_note_names_is_held_also_after_it_was_deleted() {
+    let env = Env::new("guard-unread-committed");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write_bytes(&v, "Garden/Bad.md", &damaged_with("![[z_media/new.png]] ![](z_media/gone%20too.png)\n"));
+    write(&v, "z_media/new.png", "picture");
+    write(&v, "z_media/gone too.png", "another picture");
+    let o = private_opts(&env);
+    assert!(sync_with(&env, &v, &o).committed >= 3, "no remote: everything is committed");
+    std::fs::remove_file(v.join("z_media/gone too.png")).unwrap();
+    let remote = env.bare();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &o);
+    for f in ["z_media/new.png", "z_media/gone too.png"] {
+        assert_eq!(why_held(&r, f), unknown("Garden/Bad.md"), "{f}: {:?}", held(&r));
+        assert!(r.blocked.iter().any(|b| b.path == f && b.committed), "{f}");
+    }
+    assert!(!r.pushed && remote_files(&env, &remote).is_empty());
+}
+
+// spec: SYNC-141, #1832
+#[test]
+fn sync_141_a_changed_picture_that_an_unreadable_note_names_is_held_staged_and_committed() {
+    let env = Env::new("guard-unread-changed");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = private_opts(&env);
+    write(&v, "z_media/named.png", "picture");
+    write(&v, "z_media/free.png", "picture");
+    assert!(sync_with(&env, &v, &o).pushed);
+    write_bytes(&v, "Garden/Bad.md", &damaged_with("![[z_media/named.png]]\n"));
+    write(&v, "z_media/named.png", "picture changed");
+    write(&v, "z_media/free.png", "picture changed");
+    let r = sync_with(&env, &v, &o);
+    assert_eq!((why_held(&r, "z_media/named.png"), why_held(&r, "z_media/free.png")), (unknown("Garden/Bad.md"), None), "{:?}", held(&r));
+    assert!(r.blocked.iter().any(|f| f.path == "z_media/named.png" && !f.committed));
+    // the same change in a commit that is not pushed yet
+    env.git(&v, &["add", "z_media/named.png"]);
+    env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "by hand"]);
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed, "{:?}", held(&r));
+    assert!(r.blocked.iter().any(|f| f.path == "z_media/named.png" && f.committed && Some(f.why.clone()) == unknown("Garden/Bad.md")), "{:?}", held(&r));
+}
+
+// spec: SYNC-141, #1823
+#[test]
+fn sync_141_utf16_and_damaged_notes_hold_the_pictures_they_name() {
+    let env = Env::new("guard-unread-wide");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write_bytes(&v, "A/Marked.md", &utf16("![[z_media/WIDE.PNG]]\n", true, true));
+    write_bytes(&v, "B/Unmarked.md", &utf16("![](z_media/big%20end.png)\n", false, false));
+    // (a damaged byte inside the target: the name is not in the bytes)
+    write_bytes(&v, "C/Damaged.md", &[DAMAGED, b"![[z_media/ha\xfflf.png]]\n"].concat());
+    for f in ["z_media/wide.png", "z_media/big end.png", "z_media/half.png", "z_media/free.png"] {
+        write(&v, f, &format!("picture {f}"));
+    }
+    let r = sync_with(&env, &v, &private_opts(&env));
+    assert_eq!(why_held(&r, "z_media/wide.png"), unknown("A/Marked.md"), "{:?}", held(&r));
+    assert_eq!(why_held(&r, "z_media/big end.png"), unknown("B/Unmarked.md"), "{:?}", held(&r));
+    assert_eq!(why_held(&r, "z_media/half.png"), unknown("C/Damaged.md"), "{:?}", held(&r));
+    assert_eq!(why_held(&r, "z_media/free.png"), None);
+}
+
+// spec: SYNC-141, #1823
+#[test]
+fn sync_141_an_unreadable_note_too_large_to_look_into_holds_every_picture_of_the_push() {
+    let huge = [DAMAGED, &vec![b'a'; usize::try_from(crate::limits::MAX_PERSONAL_FILE_BYTES).unwrap()]].concat();
+    let env = Env::new("guard-unread-huge");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = private_opts(&env);
+    write(&v, "z_media/old.png", "picture");
+    assert!(sync_with(&env, &v, &o).pushed);
+    write_bytes(&v, "Garden/Huge.md", &huge);
+    write(&v, "Note.md", "a note\n");
+    write(&v, "z_media/old.png", "picture changed");
+    write(&v, "z_media/new.png", "picture");
+    write(&v, ".hidden/pic.png", "picture");
+    let r = sync_with(&env, &v, &o);
+    for f in ["z_media/old.png", "z_media/new.png"] {
+        assert_eq!(why_held(&r, f), unknown("Garden/Huge.md"), "{f}: {:?}", held(&r));
+    }
+    assert_eq!((why_held(&r, "Note.md"), why_held(&r, ".hidden/pic.png")), (None, None));
+    assert!(r.pushed && remote_files(&env, &remote).iter().any(|f| f == "Note.md"), "notes still sync");
+    // the same in commits that are not pushed yet
+    let env = Env::new("guard-unread-huge-committed");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write_bytes(&v, "Garden/Huge.md", &huge);
+    write(&v, "z_media/new.png", "picture");
+    assert!(sync_with(&env, &v, &o).committed >= 2);
+    let remote = env.bare();
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed && why_held(&r, "z_media/new.png") == unknown("Garden/Huge.md"), "{:?}", held(&r));
+}
+
+// spec: SYNC-141, SYNC-095, #1823
+#[test]
+fn sync_141_an_approved_picture_of_an_unreadable_note_is_not_asked_again_until_it_changes() {
+    let env = Env::new("guard-unread-approve");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = private_opts(&env);
+    write_bytes(&v, "Garden/Bad.md", &damaged_with("![[z_media/new.png]]\n"));
+    write(&v, "z_media/new.png", "picture");
+    let r = sync_with(&env, &v, &o);
+    let one: Vec<guard::Finding> = r.blocked.iter().filter(|f| f.path == "z_media/new.png").cloned().collect();
+    assert!(one.len() == 1 && guard::excludable(&one[0]), "{:?}", held(&r));
+    guard::approve(crate::git::TreeGuard::shared_test(), &v, &one).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(r.pushed && why_held(&r, "z_media/new.png").is_none() && remote_files(&env, &remote).iter().any(|f| f == "z_media/new.png"), "{:?}", held(&r));
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(why_held(&r, "z_media/new.png"), None, "not asked again");
+    write(&v, "z_media/new.png", "picture changed");
+    let r = sync_with(&env, &v, &o);
+    assert_eq!(why_held(&r, "z_media/new.png"), unknown("Garden/Bad.md"), "another version is asked about");
+}
+
 // What the remote's tip already holds is not asked about again (#1476, SYNC-092, SYNC-120)
 
 const TIP_SECRET: &str = "---\ntype: email\n---\nprivate offer\n";
@@ -886,6 +1044,24 @@ fn sync_102_a_list_of_contacts_that_was_cut_holds_an_ordinary_file_and_not_a_fil
     guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = sync_with(&env, &v, &opts(&env));
     assert!(r.blocked.is_empty() && r.pushed, "{:?}", held(&r));
+}
+
+// spec: PPL-061
+#[test]
+fn ppl_061_the_name_of_a_waiting_file_is_never_read_as_a_phone_number() {
+    let env = Env::new("guard-waiting-name");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // random digits that begin as a number with a country code does
+    let random = "00123456789012ab0123456789abcdef";
+    let name = format!("Adressbuch/.waiting/{}", crate::people::waiting::store::file_name(random));
+    write(&v, &name, "{}\n");
+    write(&v, &format!("Adressbuch/.waiting/{random}.json"), "{}\n");
+    let r = env.sync(&v);
+    // the digits alone are held, so the check did look at the names
+    assert_eq!(r.blocked.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [format!("Adressbuch/.waiting/{random}.json")]);
+    assert!(r.pushed, "{r:?}");
+    assert_eq!(remote_files(&env, &remote), [name]);
 }
 
 // spec: PPL-061, SYNC-092

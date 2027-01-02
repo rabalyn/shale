@@ -297,7 +297,7 @@ fn ext_447_the_switch_key_reaches_the_open_paperless_list_through_the_whole_wind
     let row = crate::dms::completion::Row { id: 11, title: "Rechnung".into(), detail: String::new() };
     w.app.tabbar.tabs[active].editor.assist.dms.set_server(BASE, "d", std::sync::Arc::new(move |_, _| Ok(crate::dms::client::Page { items: vec![row.clone()], more: false })));
     w.hl.frame(&mut w.app, vec![egui::Event::Text("[[d rech".into())]);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while w.app.tabbar.tabs[active].editor.assist.dms.rows.is_empty() {
         assert!(std::time::Instant::now() < end, "the list did not come");
         w.hl.frames(&mut w.app, 1);
@@ -307,4 +307,19 @@ fn ext_447_the_switch_key_reaches_the_open_paperless_list_through_the_whole_wind
     w.hl.frame(&mut w.app, vec![chord(true)]);
     w.hl.frame(&mut w.app, vec![chord(false)]);
     assert!(w.app.tabbar.tabs[active].editor.assist.dms.flip, "the pick does the other one of link and download");
+}
+
+// spec: UX-003, DMS-058
+#[test]
+fn ux_002_the_menu_of_a_paperless_link_opens_at_the_cursor_by_keyboard() {
+    let mut w = W::new("by-key", false);
+    let at = w.at("now");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    for key in [egui::Key::Home].into_iter().chain([egui::Key::ArrowRight; 8]) {
+        w.hl.tap(&mut w.app, key, egui::Modifiers::NONE);
+    }
+    w.hl.tap(&mut w.app, egui::Key::F10, egui::Modifiers::SHIFT);
+    assert_eq!(w.hl.focused_label(&mut w.app), links::OPEN, "the menu has the keyboard");
+    w.hl.tap(&mut w.app, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!w.shows("Copy address"), "Escape closes it");
 }

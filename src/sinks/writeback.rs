@@ -143,7 +143,7 @@ fn write_state(tree: &TreeGuard, scope: &Scope, bytes: &[u8]) -> Result<Option<S
     let path = state_path(scope.vault, scope.addon, scope.sink);
     let rel = path.strip_prefix(scope.vault).map_err(|_| format!("{} is not in the vault", path.display()))?;
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
+        crate::fsutil::make_dirs_in(scope.vault, dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
     }
     let mut copies: Vec<PathBuf> = Vec::new();
     for _ in 0..crate::vault::NOTE_TRIES {
@@ -188,7 +188,7 @@ fn write_status(tree: &TreeGuard, bytes: &[u8], scope: &Scope) -> Result<Vec<Str
     // a status of the run that cannot be used is found before anything is made or set aside
     Status::parse(bytes).map_err(not_kept)?;
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
+        crate::fsutil::make_dirs_in(scope.vault, dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
     }
     let mut said: Vec<String> = Vec::new();
     for _ in 0..crate::vault::NOTE_TRIES {

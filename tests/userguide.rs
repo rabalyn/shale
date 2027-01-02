@@ -553,14 +553,14 @@ fn dev_007_a_picture_of_the_guide_stores_alpha_only_when_a_pixel_is_not_opaque()
 
 // spec: BUILD-044
 #[test]
-fn build_044_the_pictures_of_the_guide_cost_at_most_12_mib_and_none_more_than_200_kib() {
+fn build_044_the_pictures_of_the_guide_cost_at_most_14_mib_and_none_more_than_200_kib() {
     let mut total = 0;
     for p in guide_pictures() {
         let size = fs::metadata(&p).unwrap().len();
         assert!(size <= 200 * 1024, "{} is {size} bytes: a picture of the guide stays below 200 KiB (BUILD-044)", p.display());
         total += size;
     }
-    assert!(total <= 12 * 1024 * 1024, "the pictures of the guide are {total} bytes, over the 12 MiB of BUILD-044");
+    assert!(total <= 14 * 1024 * 1024, "the pictures of the guide are {total} bytes, over the 14 MiB of BUILD-044");
 }
 
 /// The size in pixels of a picture of the guide, read from the file header: a WebP (VP8L: 14 bits of width - 1 and

@@ -104,7 +104,7 @@ impl Read for Within<'_> {
 fn copy(tree: Option<&TreeGuard>, vault: &Path, from: &Path, to: &Path, found: &Found, mut left: u64) -> Result<usize, String> {
     let folder = |dir: &Path| {
         ExportPlace::of(vault, dir, tree).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))
+        crate::fsutil::make_dirs_for(vault, dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))
     };
     folder(to)?;
     for rel in &found.folders {

@@ -1,8 +1,8 @@
-//! "Insert group…" of the command palette (PPL-041, #1314): pick a group of the address books, then the link or all its people, and
+//! "Insert group…" of the command palette (PPL-041, #1314): pick a group of the address books, then the link or all its people (with tick boxes or without, PPL-080), and
 //! the text goes in at the cursor of the open note in place of the selection, as the insert of a template does. The people are the
 //! group block of PPL-042. The same question is part of the people question of a template (`template_people.rs`).
 
-use super::template_people::{group_notes, group_step, missing_text};
+use super::template_people::{group_step, missing_text};
 use super::{ShaleApp, View};
 use crate::callout::attendees;
 use crate::i18n::tr;
@@ -15,14 +15,13 @@ impl ShaleApp {
     /// The flow of the command: the group, then the link or the people; nothing is written before the last answer.
     pub(super) fn palette_insert_group(&mut self, flow: &Flow) {
         let books = self.vdata.settings.book_folders();
-        let groups = self.vault.as_ref().map(|v| group_notes(v, &books)).unwrap_or_default();
+        let (groups, labels): (Vec<_>, Vec<_>) = self.groups_to_pick().into_iter().unzip();
         if groups.is_empty() {
             self.toast(tr("group-insert-none"));
             return;
         }
         let Some(pick) = flow.choice(0) else {
-            let options = groups.iter().map(|g| g.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).collect();
-            self.palette.ask(Step::Choice { label: tr("group-insert-pick"), options, header: String::new(), footer: String::new() });
+            self.palette.ask(Step::Choice { label: tr("group-insert-pick"), options: labels, header: String::new(), footer: String::new() });
             return;
         };
         let Some(how) = flow.choice(1) else {
@@ -31,7 +30,7 @@ impl ShaleApp {
             return;
         };
         let (Some(note), Some(group)) = (self.current_path(), groups.get(pick)) else { return };
-        self.insert_group(&note, group, if how == 1 { How::People } else { How::Link });
+        self.insert_group(&note, group, How::of_choice(how));
     }
 
     /// The `!` menu asked for a contact group (EDIT-484).
@@ -93,7 +92,7 @@ impl ShaleApp {
         let books = self.vdata.settings.book_folders();
         let Some(text) = self.vault.as_ref().and_then(|v| insert::for_group(v, &books, group, Some(note), how)) else { return };
         let missing = match (how, self.vault.as_ref()) {
-            (How::People, Some(v)) => insert::not_found(v, &books, group),
+            (How::People | How::Boxes, Some(v)) => insert::not_found(v, &books, group),
             _ => vec![],
         };
         if !missing.is_empty() {
@@ -111,7 +110,7 @@ impl ShaleApp {
             None => doc.len()..doc.len(),
         };
         // all people picked with the cursor in an attendee list go into the list (PPL-042, EDIT-469)
-        let listed = (how == How::People).then(|| attendees::box_at(&doc, replace.start).and_then(|head| attendees::group_place(&doc, head, &text))).flatten();
+        let listed = (how != How::Link).then(|| attendees::box_at(&doc, replace.start).and_then(|head| attendees::group_place(&doc, head, &text))).flatten();
         if let Some((replace, body)) = listed {
             let cursor = body.len();
             let at = InsertAt { root, note: note.to_path_buf(), replace, seen: std::sync::Arc::new(doc.to_string()) };
@@ -120,7 +119,7 @@ impl ShaleApp {
         // a block starts a line and ends one, wherever the cursor is
         let body = match how {
             How::Link => text,
-            How::People => {
+            How::People | How::Boxes => {
                 let lead = if replace.start == 0 || doc.as_bytes().get(replace.start - 1) == Some(&b'\n') { "" } else { "\n" };
                 let tail = if replace.end >= doc.len() || doc.as_bytes().get(replace.end) == Some(&b'\n') { "" } else { "\n" };
                 format!("{lead}{text}{tail}")

@@ -40,7 +40,7 @@ impl ShaleApp {
         let (mut open, mut dismissed) = (false, false);
         crate::notice_stack::notice(&ui.ctx().clone(), "crash", crate::notice_stack::Look::Error, |ui| {
             ui.label(egui::RichText::new(tr("crash-notice")).color(theme::palette().text));
-            ui.label(egui::RichText::new(report.display().to_string()).size(11.5).color(theme::palette().muted));
+            ui.label(egui::RichText::new(report.display().to_string()).color(theme::palette().muted));
             ui.horizontal(|ui| {
                 open = ui.link(tr("crash-notice-open")).clicked();
                 dismissed = ui.link(tr("crash-notice-dismiss")).clicked();

@@ -12,7 +12,7 @@
 //! among what is read is never followed: it is left out and said in the report ([`left_out_note`]).
 
 use super::names::Names;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The largest media file that is taken (IMP-089).
@@ -25,6 +25,62 @@ pub const MAX_PAGE_BYTES: u64 = 2 << 20;
 const MAX_SMALL: u64 = 4 << 20;
 /// The deepest folder of a walk.
 const MAX_DEPTH: usize = 40;
+/// The most bytes of page texts, page ids and change records that one import keeps (IMP-112): the host's own limit for all of an
+/// import's proposals (EXT-146). Media files are only paths here.
+pub const MAX_HELD_BYTES: u64 = 1 << 30;
+
+/// How much one import takes; a parameter for tests.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// [`MAX_HELD_BYTES`]
+    pub held: u64,
+    /// [`MAX_PAGES`]
+    pub pages: usize,
+    /// [`MAX_MEDIA`]
+    pub media: usize,
+    /// [`MAX_PAGE_BYTES`]
+    pub page_bytes: u64,
+    /// [`MAX_MEDIA_BYTES`]
+    pub media_bytes: u64,
+}
+
+impl Limits {
+    pub const DEFAULT: Limits = Limits { held: MAX_HELD_BYTES, pages: MAX_PAGES, media: MAX_MEDIA, page_bytes: MAX_PAGE_BYTES, media_bytes: MAX_MEDIA_BYTES };
+}
+
+/// Pages, media files or links that are not in the import for one reason (IMP-112), each named: an import with any is not complete.
+/// The report's list of them is bounded in bytes; here they are at most the names of the source, whose files the walk limits to
+/// [`MAX_PAGES`] + 1000 in `data/pages` and [`MAX_MEDIA`] + 1000 in `data/media` (it refuses the whole source above that).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    /// "page", "media file" or "link"
+    pub what: &'static str,
+    /// the reason, in words
+    pub why: String,
+    /// the id, or for a file without one its path
+    pub ids: Vec<String>,
+}
+
+/// `id` into the group of `what` and `why`.
+fn leave_out(all: &mut Vec<LeftOut>, what: &'static str, why: &str, id: String) {
+    match all.iter_mut().find(|l| l.what == what && l.why == why) {
+        Some(group) => group.ids.push(id),
+        None => all.push(LeftOut { what, why: why.to_string(), ids: vec![id] }),
+    }
+}
+
+/// A second file of one page id: it is not taken.
+fn leave_out_twice(all: &mut Vec<LeftOut>, parts: &[String]) {
+    leave_out(all, "page", "another file has the same page id", format!("pages/{}", parts.join("/")));
+}
+
+/// Links and special files where pages or media files are: each is said by its note (IMP-108) and counts as left out (IMP-112).
+fn say_links(links: Vec<String>, notes: &mut Vec<String>, left_out: &mut Vec<LeftOut>) {
+    for path in links {
+        notes.push(left_out_note(&path));
+        leave_out(left_out, "link", "links and special files are never followed", path);
+    }
+}
 
 pub struct Page {
     pub id: String,
@@ -55,8 +111,28 @@ pub struct Loaded {
     pub changes: HashMap<String, Changes>,
     /// what was read as it is not, or left out, in words (for the report)
     pub notes: Vec<String>,
+    /// what of the pages and media files is not taken
+    pub left_out: Vec<LeftOut>,
+    /// the data folder, as the names below the input
+    data: Vec<String>,
     /// the plugins named by `conf/plugins.local.php` or found as `lib/plugins` folders, for the report
     pub plugins: Vec<String>,
+}
+
+impl Loaded {
+    /// The links of an archive that the host did not make (EXT-145), as paths below the input: each is said, and one where pages or
+    /// media files are counts as left out; one in `conf/` or `data/meta` is settings or history.
+    pub fn archive_links(&mut self, links: &[String]) {
+        let within = |path: &str, dir: &str| path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'));
+        let folders = ["pages", "media"].map(|f| below(&self.data, f).join("/"));
+        for path in links {
+            if folders.iter().any(|f| within(path, f) || within(f, path)) {
+                say_links(vec![path.clone()], &mut self.notes, &mut self.left_out);
+            } else {
+                self.notes.push(left_out_note(path));
+            }
+        }
+    }
 }
 
 /// What the report says of a link or special file that was left out: `path` is where it was, below the input.
@@ -76,13 +152,13 @@ fn read_capped(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Read the DokuWiki in the folder `root` that the host handed over.
-pub fn load(root: &Path) -> Result<Loaded, String> {
+/// Read the DokuWiki in the folder `root` that the host handed over, taking at most `limits`.
+pub(crate) fn load_within(root: &Path, limits: Limits) -> Result<Loaded, String> {
     let meta = std::fs::symlink_metadata(root).map_err(|e| format!("{} cannot be read ({e})", root.display()))?;
     if !meta.is_dir() {
         return Err(format!("{} is not a folder", root.display()));
     }
-    read_tree(root)
+    read_tree(root, limits)
 }
 
 /// What stopped a walk down from the input root ([`plain_dir`]).
@@ -116,12 +192,12 @@ fn below(base: &[String], name: &str) -> Vec<String> {
 
 /// Whether `parts` (below `root`) names something that is there and is not a plain file: a folder, or a link or special file, which is
 /// left out later and said. A link on the way to it is said now and counts as not there.
-fn entry_at(root: &Path, parts: &[String], notes: &mut Vec<String>) -> bool {
+fn entry_at(root: &Path, parts: &[String], links: &mut Vec<String>) -> bool {
     let Some((last, dirs)) = parts.split_last() else { return true };
     match plain_dir(root, dirs) {
         Ok(dir) => std::fs::symlink_metadata(dir.join(last)).is_ok_and(|m| !m.is_file()),
         Err(Way::Link(path)) => {
-            notes.push(left_out_note(&path));
+            links.push(path);
             false
         }
         Err(Way::Missing) => false,
@@ -131,8 +207,8 @@ fn entry_at(root: &Path, parts: &[String], notes: &mut Vec<String>) -> bool {
 /// Where the pages are, as the names below `root`: `data/pages`, `<top>/data/pages` (a tar of the whole DokuWiki folder), `pages` (a tar
 /// of `data/` itself) or `<top>/pages`. Returns the data folder and the folder that holds `conf/` (next to `data/`, or in the folder that
 /// holds both; `conf/` of the root when the data is below one top folder and the root has one). Both are inside `root`: the folder above
-/// the input is never looked at, and no link is followed on the way (a link among them is said in `notes`).
-fn find_data(root: &Path, notes: &mut Vec<String>) -> Option<(Vec<String>, Vec<String>)> {
+/// the input is never looked at, and no link is followed on the way (a link among them is added to `links`).
+fn find_data(root: &Path, links: &mut Vec<String>) -> Option<(Vec<String>, Vec<String>)> {
     let mut candidates: Vec<Vec<String>> = vec![Vec::new()];
     if let Ok(rd) = std::fs::read_dir(root) {
         let mut tops: Vec<String> = rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).filter_map(|e| e.file_name().to_str().map(String::from)).collect();
@@ -141,10 +217,10 @@ fn find_data(root: &Path, notes: &mut Vec<String>) -> Option<(Vec<String>, Vec<S
     }
     for c in candidates {
         let data = below(&c, "data");
-        if entry_at(root, &below(&data, "pages"), notes) {
+        if entry_at(root, &below(&data, "pages"), links) {
             return Some((data, c));
         }
-        if entry_at(root, &below(&c, "pages"), notes) {
+        if entry_at(root, &below(&c, "pages"), links) {
             let home = if c.is_empty() || plain_dir(root, &below(&[], "conf")).is_ok() { Vec::new() } else { c.clone() };
             return Some((c, home));
         }
@@ -153,14 +229,16 @@ fn find_data(root: &Path, notes: &mut Vec<String>) -> Option<(Vec<String>, Vec<S
 }
 
 /// Every file below the folder `rel` of `root` (the folder `label` of `data/`) as (the parts of its path below it, its path). A link, a
-/// device or any other thing that is not a file or a folder is not followed and not opened: it is left out and said in `notes`, and so
+/// device or any other thing that is not a file or a folder is not followed and not opened: its path is added to `links`, and so
 /// is a link on the way to the folder. Folders deeper than [`MAX_DEPTH`] are an error: the source is refused.
-fn files_below(root: &Path, rel: &[String], cap: usize, label: &str, notes: &mut Vec<String>) -> Result<Vec<(Vec<String>, PathBuf)>, String> {
-    fn walk(dir: &Path, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, PathBuf)>, cap: usize, label: &str, notes: &mut Vec<String>) -> Result<(), String> {
+fn files_below(root: &Path, rel: &[String], cap: usize, label: &str, links: &mut Vec<String>) -> Result<Vec<(Vec<String>, PathBuf)>, String> {
+    fn walk(dir: &Path, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, PathBuf)>, cap: usize, label: &str, links: &mut Vec<String>) -> Result<(), String> {
         if parts.len() > MAX_DEPTH {
             return Err(format!("{} is nested more than {MAX_DEPTH} folders deep: refused", dir.display()));
         }
-        let mut entries: Vec<_> = std::fs::read_dir(dir).map_err(|e| format!("{} cannot be read ({e})", dir.display()))?.flatten().collect();
+        // an entry that cannot be read is an error like the folder itself: nothing is skipped without a word
+        let unread = |e: std::io::Error| format!("{} cannot be read ({e})", dir.display());
+        let mut entries = std::fs::read_dir(dir).map_err(unread)?.collect::<Result<Vec<_>, _>>().map_err(unread)?;
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let path = entry.path();
@@ -168,7 +246,7 @@ fn files_below(root: &Path, rel: &[String], cap: usize, label: &str, notes: &mut
             let Some(name) = entry.file_name().to_str().map(String::from) else { return Err(format!("{} has a name that is no text: refused", path.display())) };
             if meta.is_dir() {
                 parts.push(name);
-                walk(&path, parts, out, cap, label, notes)?;
+                walk(&path, parts, out, cap, label, links)?;
                 parts.pop();
             } else if meta.is_file() {
                 if out.len() >= cap {
@@ -179,15 +257,15 @@ fn files_below(root: &Path, rel: &[String], cap: usize, label: &str, notes: &mut
                 out.push((p, path));
             } else {
                 let shown: Vec<&str> = parts.iter().map(String::as_str).chain([name.as_str()]).collect();
-                notes.push(left_out_note(&format!("{label}/{}", shown.join("/"))));
+                links.push(format!("{label}/{}", shown.join("/")));
             }
         }
         Ok(())
     }
     let mut out = Vec::new();
     match plain_dir(root, rel) {
-        Ok(dir) => walk(&dir, &mut Vec::new(), &mut out, cap, label, notes)?,
-        Err(Way::Link(path)) => notes.push(left_out_note(&path)),
+        Ok(dir) => walk(&dir, &mut Vec::new(), &mut out, cap, label, links)?,
+        Err(Way::Link(path)) => links.push(path),
         Err(Way::Missing) => {}
     }
     Ok(out)
@@ -260,78 +338,159 @@ fn read_settings(root: &Path, home: &[String], notes: &mut Vec<String>) -> (Name
     (names, interwiki, plugins)
 }
 
-fn read_tree(root: &Path) -> Result<Loaded, String> {
+fn read_tree(root: &Path, limits: Limits) -> Result<Loaded, String> {
     let mut notes = Vec::new();
-    let Some((data, home)) = find_data(root, &mut notes) else {
+    let mut links = Vec::new();
+    let Some((data, home)) = find_data(root, &mut links) else {
         let mut why = "no DokuWiki found: there is no `data/pages` folder (name the tar of the `data/` folder, or the folder itself)".to_string();
-        if !notes.is_empty() {
-            why.push_str(&format!(" ({})", notes.join("; ")));
+        if !links.is_empty() {
+            why.push_str(&format!(" ({})", links.iter().map(|p| left_out_note(p)).collect::<Vec<_>>().join("; ")));
         }
         return Err(why);
     };
+    let mut left_out = Vec::new();
+    links.sort();
+    links.dedup();
+    say_links(links, &mut notes, &mut left_out);
     let (names, interwiki, plugins) = read_settings(root, &home, &mut notes);
-    // the pages
+    let history = change_files(root, &data, &names, &mut notes)?;
+    let (pages, changes) = read_pages(root, &data, &names, &history, limits, &mut notes, &mut left_out)?;
+    // the media
+    let mut media = Vec::new();
+    let mut over = Vec::new();
+    let mut links = Vec::new();
+    let found = files_below(root, &below(&data, "media"), MAX_MEDIA + 1000, "media", &mut links)?;
+    say_links(links, &mut notes, &mut left_out);
+    for (parts, path) in found {
+        let all: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let Some(id) = names.id_of(&all) else {
+            leave_out(&mut left_out, "media file", "the file name makes no media id", format!("media/{}", parts.join("/")));
+            continue;
+        };
+        if media.len() >= limits.media {
+            over.push(id);
+            continue;
+        }
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > limits.media_bytes) {
+            leave_out(&mut left_out, "media file", &format!("the file is larger than {} MB", limits.media_bytes >> 20), id);
+            continue;
+        }
+        media.push(MediaFile { id, path });
+    }
+    if !over.is_empty() {
+        let why = format!("there are more than {} media files", limits.media);
+        notes.push(format!("{why}: the rest is left out"));
+        left_out.push(LeftOut { what: "media file", why, ids: over });
+    }
+    Ok(Loaded { names, pages, media, interwiki, changes, notes, left_out, data, plugins })
+}
+
+/// The `data/meta/<id>.changes` files by page id: only their paths, a record is read with its page.
+fn change_files(root: &Path, data: &[String], names: &Names, notes: &mut Vec<String>) -> Result<HashMap<String, PathBuf>, String> {
+    let mut out = HashMap::new();
+    let mut links = Vec::new();
+    let found = files_below(root, &below(data, "meta"), MAX_PAGES * 3, "meta", &mut links)?;
+    // (history, not pages: a note only)
+    notes.extend(links.iter().map(|p| left_out_note(p)));
+    for (parts, path) in found {
+        let Some((file, dirs)) = parts.split_last() else { continue };
+        let Some(stem) = file.strip_suffix(".changes") else { continue };
+        let mut all: Vec<&str> = dirs.iter().map(String::as_str).collect();
+        all.push(stem);
+        if let Some(id) = names.id_of(&all) {
+            out.insert(id, path);
+        }
+    }
+    Ok(out)
+}
+
+/// The pages, sorted by id, and their change records. At most `limits.pages` pages are taken and `limits.held` bytes of ids, texts
+/// (as kept: decoding what is not UTF-8 makes it longer) and authors are kept (IMP-112): the first page that does not fit ends the
+/// taking. Every page that is not taken, for whatever reason, is added to `left_out`; a file that is left out is not read.
+fn read_pages(root: &Path, data: &[String], names: &Names, history: &HashMap<String, PathBuf>, limits: Limits, notes: &mut Vec<String>, left_out: &mut Vec<LeftOut>) -> Result<(Vec<Page>, HashMap<String, Changes>), String> {
     let mut pages = Vec::new();
-    let mut seen = HashMap::new();
-    for (parts, path) in files_below(root, &below(&data, "pages"), MAX_PAGES + 1000, "pages", &mut notes)? {
+    let mut changes = HashMap::new();
+    let mut seen = HashSet::new();
+    let (mut held, mut full) = (0u64, false);
+    let (mut over_held, mut over_count) = (Vec::new(), Vec::new());
+    let mut links = Vec::new();
+    let found = files_below(root, &below(data, "pages"), MAX_PAGES + 1000, "pages", &mut links)?;
+    say_links(links, notes, left_out);
+    for (parts, path) in found {
         let Some((file, dirs)) = parts.split_last() else { continue };
         let Some(stem) = file.strip_suffix(".txt") else { continue };
         let mut all: Vec<&str> = dirs.iter().map(String::as_str).collect();
         all.push(stem);
         let Some(id) = names.id_of(&all) else {
-            notes.push(format!("pages/{}: a file name that makes no page id: left out", parts.join("/")));
+            leave_out(left_out, "page", "the file name makes no page id", format!("pages/{}", parts.join("/")));
             continue;
         };
-        if pages.len() >= MAX_PAGES {
-            notes.push(format!("more than {MAX_PAGES} pages: the rest is left out"));
-            break;
+        if full || pages.len() >= limits.pages {
+            if seen.insert(id.clone()) {
+                let list = if full { &mut over_held } else { &mut over_count };
+                list.push(id);
+            } else {
+                leave_out_twice(left_out, &parts);
+            }
+            continue;
         }
-        let bytes = match read_capped(&path, MAX_PAGE_BYTES) {
-            Ok(b) => b,
-            Err(e) => {
-                notes.push(format!("page {id}: {e}: left out"));
+        let room = (limits.held - held).checked_sub(id.len() as u64);
+        let len = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let room = match room {
+            Some(room) if len <= room || len > limits.page_bytes => room,
+            _ => {
+                full = true;
+                if seen.insert(id.clone()) {
+                    over_held.push(id);
+                } else {
+                    leave_out_twice(left_out, &parts);
+                }
                 continue;
             }
         };
-        if seen.insert(id.clone(), ()).is_some() {
-            notes.push(format!("page {id} is in the source twice: the first one is taken"));
+        if len > limits.page_bytes {
+            leave_out(left_out, "page", &format!("the file is larger than {} MB", limits.page_bytes >> 20), id);
             continue;
         }
-        pages.push(Page { id, text: String::from_utf8_lossy(&bytes).into_owned() });
+        let bytes = match read_capped(&path, room.min(limits.page_bytes)) {
+            Ok(b) => b,
+            Err(e) => {
+                leave_out(left_out, "page", "the file cannot be read", format!("{id}: {e}"));
+                continue;
+            }
+        };
+        if !seen.insert(id.clone()) {
+            leave_out_twice(left_out, &parts);
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let record = history.get(&id).and_then(|p| read_capped(p, MAX_SMALL).ok()).map(|b| parse_changes(&String::from_utf8_lossy(&b)));
+        let author = record.as_ref().and_then(|c| c.author.as_ref()).map_or(0, String::len);
+        let cost = (id.len() + text.len() + author) as u64;
+        if cost > limits.held - held {
+            full = true;
+            over_held.push(id);
+            continue;
+        }
+        held += cost;
+        if let Some(record) = record {
+            changes.insert(id.clone(), record);
+        }
+        pages.push(Page { id, text });
+    }
+    if !over_held.is_empty() {
+        let why = format!("the pages are more than {} MB in all", limits.held >> 20);
+        // first, so that the bounded summary (IMP-109) always says it
+        notes.insert(0, format!("{why}: {} page{} left out", over_held.len(), if over_held.len() == 1 { " was" } else { "s were" }));
+        left_out.push(LeftOut { what: "page", why, ids: over_held });
+    }
+    if !over_count.is_empty() {
+        let why = format!("there are more than {} pages", limits.pages);
+        notes.push(format!("{why}: the rest is left out"));
+        left_out.push(LeftOut { what: "page", why, ids: over_count });
     }
     pages.sort_by(|a, b| a.id.cmp(&b.id));
-    // the media
-    let mut media = Vec::new();
-    for (parts, path) in files_below(root, &below(&data, "media"), MAX_MEDIA + 1000, "media", &mut notes)? {
-        let all: Vec<&str> = parts.iter().map(String::as_str).collect();
-        let Some(id) = names.id_of(&all) else {
-            notes.push(format!("media/{}: a file name that makes no media id: left out", parts.join("/")));
-            continue;
-        };
-        if media.len() >= MAX_MEDIA {
-            notes.push(format!("more than {MAX_MEDIA} media files: the rest is left out"));
-            break;
-        }
-        let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_MEDIA_BYTES);
-        if too_big {
-            notes.push(format!("media {id} is larger than {} MB: left out", MAX_MEDIA_BYTES >> 20));
-            continue;
-        }
-        media.push(MediaFile { id, path });
-    }
-    // data/meta/<id>.changes
-    let mut changes = HashMap::new();
-    for (parts, path) in files_below(root, &below(&data, "meta"), MAX_PAGES * 3, "meta", &mut notes)? {
-        let Some((file, dirs)) = parts.split_last() else { continue };
-        let Some(stem) = file.strip_suffix(".changes") else { continue };
-        let mut all: Vec<&str> = dirs.iter().map(String::as_str).collect();
-        all.push(stem);
-        let Some(id) = names.id_of(&all) else { continue };
-        if let Ok(bytes) = read_capped(&path, MAX_SMALL) {
-            changes.insert(id, parse_changes(&String::from_utf8_lossy(&bytes)));
-        }
-    }
-    Ok(Loaded { names, pages, media, interwiki, changes, notes, plugins })
+    Ok((pages, changes))
 }
 
 /// A `.changes` file: one change per line, `timestamp \t ip \t type \t id \t user \t summary \t extra`. The first line is the

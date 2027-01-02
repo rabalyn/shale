@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use test_dir::TestDir;
 
 /// How long the program may take before the test calls it a hang: far more than it needs.
-const HANG_LIMIT: Duration = Duration::from_secs(120);
+const HANG_LIMIT: Duration = test_dir::HANG_GUARD;
 
 /// Every file below `dir`, as paths.
 fn files_below(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -50,6 +50,10 @@ fn build_079_a_start_without_a_display_says_so_ends_with_exit_code_1_and_makes_n
         .stdin(Stdio::null())
         .stdout(File::create(out.join("stdout")).unwrap())
         .stderr(File::create(out.join("stderr")).unwrap());
+    // measured for coverage (DEV-010), the program writes its profile where the measurement asks, not in the working folder
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     let mut child = command.spawn().unwrap();
     let started = Instant::now();
     let status = loop {

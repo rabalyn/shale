@@ -166,6 +166,22 @@ fn sec_060_git_remote_operations_use_the_network_to_the_remotes_port_and_read_ss
     assert!(unknown.network && unknown.ports.is_empty(), "an address that is not understood may go to any port");
 }
 
+// spec: SEC-083
+#[test]
+fn sec_083_a_run_over_https_gets_nothing_of_ssh_and_one_over_ssh_or_to_an_unknown_address_does() {
+    let dir = test_dir::TestDir::new("policy-git-https-ssh");
+    let home = dir.join("home");
+    let (key, hosts) = (dir.join("keys").join("id"), home.join(".ssh").join("known_hosts"));
+    let command = PathBuf::from(format!("ssh -i '{}'", key.display()));
+    let env = lookup(&[("HOME", &home), ("GIT_SSH_COMMAND", &command)]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &dir.join("vault"), git_dirs: &[], temp: &dir.join("tmp"), env: &env };
+    for (kind, given) in [(Remote::Web(443), false), (Remote::Web(3000), false), (Remote::Ssh(None), true), (Remote::Unknown, true)] {
+        let p = remote(&run, &kind);
+        assert_eq!((has(&p.read, &home.join(".ssh")), has(&p.read, &key), has(&p.write, &hosts)), (given, given, given), "{kind:?}: {p:?}");
+        assert!(has(&p.read, &home.join(".gitconfig")), "{kind:?}: the person's git configuration is read as before");
+    }
+}
+
 // spec: SEC-060
 #[test]
 fn sec_060_a_proxy_or_a_per_host_ssh_setting_lets_a_remote_operation_use_any_port() {
@@ -540,4 +556,59 @@ fn sec_103_ssh_hands_the_relay_the_socket_path_as_one_argument() {
     std::process::Command::new("sh").arg("-c").arg(format!("{command} host.invalid true")).env("SHELL", "/bin/sh").stdin(std::process::Stdio::null()).output().unwrap();
     let got = std::fs::read_to_string(&got).unwrap_or_default();
     assert_eq!(got, format!("--relay\n{}\nhost.invalid\n22\n", socket.display()));
+}
+
+// spec: SEC-083
+#[test]
+fn sec_083_a_run_over_https_keeps_what_ssh_needs_when_the_person_rewrites_addresses() {
+    let dir = test_dir::TestDir::new("policy-git-rewrite");
+    let (vault, rewrite) = (dir.join("vault"), "[url \"ssh://git@host/\"]\n\tinsteadOf = https://host/\n");
+    let given = |home: &Path, more: &[(&str, &Path)]| {
+        let env = lookup(&[&[("HOME", home)][..], more].concat());
+        let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &dir.join("tmp"), env: &env };
+        has(&remote(&run, &Remote::Web(443)).read, &home.join(".ssh"))
+    };
+    let home = |name: &str, config: &str| {
+        let home = dir.join(name);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".gitconfig"), config).unwrap();
+        home
+    };
+    std::fs::create_dir_all(vault.join(".git")).unwrap();
+    let plain = home("plain", "[user]\n\tname = x\n");
+    assert!(!given(&plain, &[]), "the control: no rewrite, nothing of ssh");
+    assert!(given(&home("rewrites", rewrite), &[]), "the person's own file");
+    let included = dir.join("included");
+    std::fs::write(&included, rewrite.replace("insteadOf", "pushInsteadOf")).unwrap();
+    assert!(given(&home("includes", &format!("[include]\n\tpath = {}\n", included.display())), &[]), "a file it includes");
+    let (count, key) = (PathBuf::from("1"), PathBuf::from("url.ssh://git@host/.insteadOf"));
+    assert!(given(&plain, &[("GIT_CONFIG_COUNT", &count), ("GIT_CONFIG_KEY_0", &key)]), "a variable");
+    std::fs::write(vault.join(".git").join("config"), rewrite).unwrap();
+    assert!(given(&plain, &[]), "the repository's own config");
+}
+
+// spec: SEC-121, SEC-122
+#[test]
+fn sec_121_the_git_of_a_transfer_reads_the_objects_of_the_vault_and_writes_its_own_folder_only() {
+    let dir = test_dir::TestDir::new("policy-git-transfer");
+    let home = home_with_config("policy-git-transfer-home");
+    let (vault, repo, temp) = (dir.join("vault"), dir.join("run").join("r"), dir.join("run").join("t"));
+    let (objects, ca, socket) = (vault.join(".git").join("objects"), home.join("ca.pem"), dir.join("ctl.sock"));
+    let path = home.join("bin");
+    let env = lookup(&[("HOME", home.path()), ("PATH", &path)]);
+    let vaults = [vault.clone()];
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &repo, git_dirs: &vaults, temp: &temp, env: &env };
+    let standins = crate::sandbox::policies::test_writes();
+    let written = |p: &Policy| -> Vec<PathBuf> { p.write.iter().filter(|w| !standins.contains(w)).cloned().collect() };
+    let web = transfer(&run, &Remote::Web(443), &objects, std::slice::from_ref(&ca), Some(socket.clone()));
+    assert_eq!(written(&web), [PathBuf::from("/dev/null"), repo.clone(), temp.clone()]);
+    let of_the_vault: Vec<&PathBuf> = web.read.iter().filter(|r| r.starts_with(&vault) || vault.starts_with(r)).collect();
+    assert_eq!(of_the_vault, [&objects], "of the vault the objects alone");
+    let of_the_home: Vec<&PathBuf> = web.read.iter().filter(|r| r.starts_with(home.path())).collect();
+    assert_eq!(of_the_home, [&ca], "of the person the certificate file alone: no configuration, no credentials, no folder of PATH");
+    assert_eq!((web.unix_sockets.clone(), web.askpass_endpoint.clone(), web.lent.clone()), (vec![socket.clone()], Some(socket), vec![objects.clone()]));
+    // over ssh what ssh needs comes with it, and no certificate file
+    let ssh = transfer(&run, &Remote::Ssh(None), &objects, std::slice::from_ref(&ca), None);
+    assert!(has(&ssh.read, &home.join(".ssh")) && !has(&ssh.read, &ca) && !has(&ssh.read, &home.join(".gitconfig")), "{:?}", ssh.read);
+    assert_eq!(written(&ssh), [PathBuf::from("/dev/null"), repo, temp, home.join(".ssh").join("known_hosts")]);
 }

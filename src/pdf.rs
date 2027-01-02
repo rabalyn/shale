@@ -3,6 +3,7 @@ pub(crate) mod board;
 pub(crate) mod book;
 pub(crate) mod book_dialog;
 pub(crate) mod book_export;
+pub(crate) mod credits;
 pub(crate) mod diagram;
 pub(crate) mod export;
 pub(crate) mod export_dialog;
@@ -25,6 +26,8 @@ mod book_order_tests;
 mod book_tests;
 #[cfg(test)]
 mod compare_tests;
+#[cfg(test)]
+pub(crate) mod credits_tests;
 #[cfg(test)]
 mod diagram_embed_tests;
 #[cfg(test)]

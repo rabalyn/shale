@@ -19,7 +19,8 @@ and the keyboard goes back to where it was. Ctrl+Shift+P again closes it too.
 - **The commands that features add** (templates, capture, add-ons). A command can be limited to where it makes sense, so it is only
   listed when a note is open, when the editor has the keyboard, when text is selected, or when a folder is known.
   Among Shale's own commands, **Insert group…** (when the editor has the keyboard) puts a contact group at the cursor: its link, or all its
-  people as a group block ([[Tags and people]]).
+  people as a group block, with tick boxes if you like ([[Tags and people]]). **Tick a to-do…** ticks a to-do of any note
+  without opening it ([[Tasks]]).
 - With an empty field, the commands you used **last come first** (up to ten, the newest first), then the rest by group.
   The list of the last ones is kept on this computer, in the local state of the vault, so it does not travel with your notes.
 

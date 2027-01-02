@@ -5,9 +5,9 @@
 use super::batch::{self, Action, Answered};
 use super::config;
 use super::group;
-use super::login::{self, Login};
 use super::server::{self, Server, SshRemote};
 use super::*;
+use crate::git::login::{self, Login};
 use crate::grant::Grant;
 use crate::http_curl::{request_group, request_scoped, Account, BytesResponse, Member, Origin, Payload, Tls};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -77,6 +77,11 @@ impl<'a> Session<'a> {
         headers
     }
 
+    fn no_login(&self) -> String {
+        let server = crate::http_curl::Origin::parse(&self.base).map_or_else(|_| self.base.clone(), |o| o.label());
+        format!("the Git LFS server {server} asks for a login and none is stored for it (sign in to the remote with git once, or enter the token in the sync settings)")
+    }
+
     /// The batch request; at a `401` it is made once more, with new headers over ssh or with the login of the person.
     fn post_batch(&mut self, url: &str, body: &str) -> Result<BytesResponse, String> {
         let headers = self.batch_headers();
@@ -91,7 +96,7 @@ impl<'a> Session<'a> {
         } else if headers.iter().any(|h| h.to_ascii_lowercase().starts_with("authorization:")) {
             return Ok(answer);
         } else {
-            let login = login::fill(self.git, self.vault, &self.base, self.user.as_deref())?;
+            let login = login::fill(self.git, self.vault, &self.base, self.user.as_deref())?.ok_or_else(|| self.no_login())?;
             self.account.username = login.username.clone();
             self.account.password = login.password.clone();
             self.filled = Some(login);
@@ -103,16 +108,17 @@ impl<'a> Session<'a> {
         let url = format!("{}/objects/batch", self.base);
         let body = batch::request(operation, objects, branch);
         let answer = self.post_batch(&url, &body)?;
+        let mut left = None;
         if let Some(login) = self.filled.take() {
             match answer.status {
                 200 => login::approve(self.git, self.vault, &login),
-                401 => login::reject(self.git, self.vault, &login),
+                401 => left = login::reject(self.git, self.vault, &login),
                 _ => {}
             }
         }
         match answer.status {
             200 => batch::parse(&answer.body, objects),
-            401 => Err("the Git LFS server did not accept the login".to_string()),
+            401 => Err(["the Git LFS server did not accept the login".to_string()].into_iter().chain(left).collect::<Vec<_>>().join(". ")),
             status => {
                 let message = serde_json::from_slice::<serde_json::Value>(&answer.body).ok().and_then(|v| v.get("message")?.as_str().map(batch::words)).unwrap_or_default();
                 Err(format!("the Git LFS server answered {status} {message}"))

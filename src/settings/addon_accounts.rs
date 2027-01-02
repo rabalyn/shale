@@ -6,6 +6,7 @@
 
 use super::anchor::anchor;
 use crate::addon_settings::shown_name;
+use crate::clickable::ComboBoxPointer;
 use crate::extension::accounts::form::{secret_fields, Form, RowState};
 use crate::extension::accounts::model::{default_of, MAX_SYNC_HOURS};
 use crate::extension::app::AddonAccounts;
@@ -116,7 +117,7 @@ fn login_picker(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, reg
     let shown = crate::logins::find(registry, &chosen).map_or_else(|| tr("login-field-none"), |l| l.name.clone());
     ui.horizontal(|ui| {
         ui.label(&f.label);
-        egui::ComboBox::from_id_salt((salt, &f.id, "login")).selected_text(shown).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt((salt, &f.id, "login")).selected_text(shown).show_pointer(ui, |ui| {
             for l in registry {
                 if ui.selectable_label(l.id == chosen, &l.name).clicked() && l.id != chosen {
                     *value = Value::String(l.id.clone());

@@ -252,6 +252,39 @@ fn bigger_month_shows_event_chips_and_more() {
     assert_eq!(store.event(&v.popup.as_ref().unwrap().occ).unwrap().summary, "Lunch with Sam");
 }
 
+// spec: CFG-100
+#[test]
+fn cfg_100_month_entries_take_the_small_step_and_follow_the_font_setting() {
+    let (store, _, _dir) = store_with_samples("small-entries");
+    let busy = t::today() + 2;
+    let mut heights = Vec::new();
+    for size in [14.0_f32, 20.0, 28.0] {
+        let mut v = CalendarView::new(Size::Medium);
+        v.anchor = busy;
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
+        crate::theme::set_text_styles(&h.ctx, &crate::fonts::AreaFont::shale(size));
+        h.frame(&mut v, &store, true, vec![]);
+        h.frame(&mut v, &store, true, vec![]);
+        let row = |font: egui::FontId| h.ctx.fonts_mut(|f| f.row_height(&font));
+        let normal = row(theme::body_font());
+        let cell = H::rect(&v, &format!("day:{busy}"));
+        let chips: Vec<Rect> = v.rects.iter().filter(|r| r.0.starts_with("event:") && r.0.ends_with(&format!(":{busy}"))).map(|r| r.1).collect();
+        assert_eq!(chips.len(), 2, "font {size}: two entries and '+n more' fit a medium cell");
+        let more = H::rect(&v, &format!("more:{busy}"));
+        assert!(chips.iter().chain([&more]).all(|c| cell.contains_rect(*c)), "font {size}: inside the cell");
+        assert!(chips[0].bottom() <= chips[1].top() && chips[1].bottom() <= more.top(), "font {size}: no overlap");
+        let (text, ink) = h.painted.iter().find(|(_, r)| chips[0].contains(r.center())).map(|p| (p.0.clone(), p.1.height())).expect("the entry has a text");
+        // the painted rect is the ink of the letters: compare it with the same words in both fonts
+        let laid = |font: egui::FontId| h.ctx.fonts_mut(|f| f.layout_no_wrap(text.clone(), font, egui::Color32::WHITE).mesh_bounds.height());
+        let (small_ink, normal_ink) = (laid(theme::mark_font()), laid(theme::body_font()));
+        assert!((ink - small_ink).abs() < 0.5 && ink < normal_ink - 0.5, "font {size}: entry {ink}, small {small_ink}, normal {normal_ink}");
+        let entry = row(theme::mark_font());
+        assert!(entry < normal - 1.0 && chips[0].height() >= entry - 0.5, "font {size}: the row holds its text: {entry} of {normal}");
+        heights.push(entry);
+    }
+    assert!(heights[0] < heights[1] && heights[1] < heights[2], "the entries grow with the font: {heights:?}");
+}
+
 // spec: CAL-011
 #[test]
 fn week_view_blocks_and_delete_from_popup() {
@@ -483,4 +516,39 @@ fn txt_011_select_all_of_the_open_event_copies_it_and_the_popup_stays_open_under
     let copied = h.copied.clone().expect("copied");
     assert!(copied.starts_with("Design review\n"), "{copied:?}");
     assert!(!copied.contains("Retro"), "nothing of the list beside it: {copied:?}");
+}
+
+// spec: UX-003, CAL-034
+#[test]
+fn ux_002_an_event_is_imported_from_its_menu_by_keyboard() {
+    let (store, _, _dir) = store_with_samples("menu-key-import");
+    let mut v = CalendarView::new(Size::Small);
+    let mut h = H { ctx: egui::Context::default(), t: 0.0, actions: vec![], painted: vec![], copied: None };
+    h.frame(&mut v, &store, false, vec![]);
+    h.click(&mut v, &store, false, "mode:Week");
+    let press = |h: &mut H, v: &mut CalendarView, key: egui::Key| {
+        for pressed in [true, false] {
+            h.frame(v, &store, false, vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }]);
+        }
+    };
+    let mut open = false;
+    for _ in 0..300 {
+        press(&mut h, &mut v, egui::Key::Tab);
+        // what the menu key sets in the app (UX-003)
+        crate::clickable::menu_key::frame(&h.ctx, true);
+        for _ in 0..4 {
+            h.frame(&mut v, &store, false, vec![]);
+        }
+        if egui::Popup::is_any_open(&h.ctx) {
+            open = h.painted.iter().any(|(t, _)| t == "Import");
+            if open {
+                break;
+            }
+            press(&mut h, &mut v, egui::Key::Escape);
+        }
+    }
+    assert!(open, "an event reached with Tab has its menu: {:?}", h.painted);
+    press(&mut h, &mut v, egui::Key::Enter);
+    h.frame(&mut v, &store, false, vec![]);
+    assert!(h.actions.iter().any(|a| a.starts_with("import:")), "{:?}", h.actions);
 }

@@ -7,7 +7,7 @@ use super::addon_tabs::{self, section_anchor, AddonKey, PageEntry, PageState};
 use super::addons::{self, Action};
 use super::anchor::anchor;
 use super::drawings::{drawing_settings_button, excalidraw_page};
-use super::registry::Extra;
+use super::registry::{with_english, Extra};
 use super::{addon_accounts, addon_fields, Asks, SettingsTab};
 use crate::app::ShaleApp;
 use crate::extension::app::page::{self, Page, Row};
@@ -49,7 +49,7 @@ fn accounts_extras(manifest: &Manifest, name: &str, tab: SettingsTab, id: &str) 
     let synced = if manifest.syncs_accounts() { " sync folder" } else { "" };
     let help = format!("accounts account add edit remove sign in token url{synced}");
     let fields = manifest.account_schema.iter().flat_map(|s| s.fields.iter().map(|f| f.label.clone()));
-    std::iter::once("Accounts".to_string()).chain(fields).map(|label| Extra { id: anchor.clone(), tab, label: format!("{name}: {label}"), help: help.clone() }).collect()
+    std::iter::once("Accounts".to_string()).chain(fields).map(|label| Extra { id: anchor.clone(), tab, label: format!("{name}: {label}"), help: help.clone(), also: String::new() }).collect()
 }
 
 /// What the search finds on the pages of the add-ons besides the fields of their settings (`addon_fields::extras`, `sink_fields::extras`): each add-on's name finds its
@@ -58,19 +58,46 @@ pub(super) fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
     let mut out = Vec::new();
     for p in addon_tabs::list(app, enabled) {
         let tab = SettingsTab::Addon(p.key());
-        out.push(Extra { id: section_anchor(&p.id, "status"), tab, label: p.name.clone(), help: "add-on page settings status".to_string() });
         // a page of the host has no manifest, and an add-on that is not installed has none to read
         let has_manifest = p.state != PageState::NotInstalled && !addon_tabs::is_host(&p.id);
-        if let Some(manifest) = has_manifest.then(|| app.manifest(&p.id)).flatten() {
-            // the accounts of Matrix are found by the rows of the chat (`chat.accounts`)
-            if p.id != addon_tabs::MATRIX.id() {
-                out.extend(accounts_extras(&manifest, &app.shown_name(&p.id), tab, &p.id));
+        let manifest = has_manifest.then(|| app.manifest(&p.id)).flatten();
+        let importers: Vec<Importer> = match manifest {
+            Some(_) => crate::importers::catalog::list(app.installer(), enabled).into_iter().filter(|i| i.addon == p.id).collect(),
+            None => Vec::new(),
+        };
+        // (from the manifest at hand: asking by the id would read one for each add-on that is not installed, EXT-155)
+        let name = manifest.as_ref().map(|m| crate::addon_settings::shown_name(m.name.as_deref(), &p.id)).unwrap_or_default();
+        let rows = page_extras(&p.id, tab, &p.name, &name, manifest.as_ref(), &importers);
+        match manifest.and_then(|_| app.english_manifest(&p.id)) {
+            Some(english) => {
+                let listed = crate::addon_settings::addon_name(english.name.as_deref(), &p.id);
+                let name = crate::addon_settings::shown_name(english.name.as_deref(), &p.id);
+                let importers = english_importers(&importers, &english);
+                out.extend(with_english(rows, page_extras(&p.id, tab, &listed, &name, Some(&english), &importers)));
             }
-            let importers = crate::importers::catalog::list(app.installer(), enabled).into_iter().filter(|i| i.addon == p.id);
-            out.extend(importers.flat_map(|i| importer_extras(&app.shown_name(&p.id), tab, &p.id, &i)));
+            None => out.extend(rows),
         }
     }
     out
+}
+
+/// The rows of the search for the page of add-on `id`: `listed` is its name in the list of add-ons, `name` the one in the
+/// texts of its page.
+fn page_extras(id: &str, tab: SettingsTab, listed: &str, name: &str, manifest: Option<&Manifest>, importers: &[Importer]) -> Vec<Extra> {
+    let mut out = vec![Extra { id: section_anchor(id, "status"), tab, label: listed.to_string(), help: "add-on page settings status".to_string(), also: String::new() }];
+    let Some(manifest) = manifest else { return out };
+    // the accounts of Matrix are found by the rows of the chat (`chat.accounts`)
+    if id != addon_tabs::MATRIX.id() {
+        out.extend(accounts_extras(manifest, name, tab, id));
+    }
+    out.extend(importers.iter().flat_map(|i| importer_extras(name, tab, id, i)));
+    out
+}
+
+/// `importers` with what the English manifest declares for each, in the same order.
+fn english_importers(importers: &[Importer], english: &Manifest) -> Vec<Importer> {
+    let declared = |i: &Importer| english.importers.iter().find(|d| d.id == i.decl.id).unwrap_or(&i.decl).clone();
+    importers.iter().map(|i| Importer { decl: declared(i), ..i.clone() }).collect()
 }
 
 /// The most refused links the status names; a count says how many more there are (EXT-240).
@@ -93,12 +120,19 @@ fn refused_links_ui(ui: &mut Ui, app: &AddonsApp, id: &str) {
     }
 }
 
+/// The language files of the add-on that are not used, each with its reason (LANG-019).
+fn failed_texts_ui(ui: &mut Ui, id: &str) {
+    for f in crate::extension::texts::failed_files(id) {
+        theme::problem(ui, tr_args("addon-page-language-file", &[("name", f.file.as_str()), ("reason", f.reason.as_str())]));
+    }
+}
+
 /// The words of an importer's form in the search (EXT-234, EXT-243): its heading and the labels of its fields, found as "<add-on>: <label>" and anchored on its section.
 fn importer_extras(name: &str, tab: SettingsTab, id: &str, importer: &Importer) -> Vec<Extra> {
     let anchor = section_anchor(id, &importer.section());
     let help = format!("import importer source folder archive {}", importer.decl.menu_label);
     let labels = [importer.decl.name.clone(), tr("importer-page-read-from"), tr("importer-page-into-folder"), importer.decl.menu_label.clone()];
-    labels.into_iter().map(|label| Extra { id: anchor.clone(), tab, label: format!("{name}: {label}"), help: help.clone() }).collect()
+    labels.into_iter().map(|label| Extra { id: anchor.clone(), tab, label: format!("{name}: {label}"), help: help.clone(), also: String::new() }).collect()
 }
 
 /// A line of the status: the state and the version.
@@ -152,6 +186,7 @@ impl ShaleApp {
                 theme::hint(ui, format!("It may: {}", row.capabilities));
                 self.addon_banner_ui(ui, row);
                 refused_links_ui(ui, &self.addons_app, &entry.id);
+                failed_texts_ui(ui, &entry.id);
                 if entry.state == PageState::Off {
                     changed |= self.addon_off_note(ui, entry, &name);
                 }

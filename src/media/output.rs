@@ -150,13 +150,13 @@ mod tests {
         let epoch = shared.epoch();
         // The card times itself from its own start, which on a loaded machine is well after the
         // spawn: take the wall clock from its first rendering, minus what it has rendered by now.
-        assert!(feed_until(&shared, epoch, Duration::from_secs(20), || shared.position_secs() > 0.0), "the card never started");
+        assert!(feed_until(&shared, epoch, test_dir::HANG_GUARD, || shared.position_secs() > 0.0), "the card never started");
         let start = Instant::now() - Duration::from_secs_f64(shared.position_secs());
         feed_until(&shared, epoch, Duration::from_millis(600), || false);
         // The card catches up only when it wakes, so wait for its next wakeup after the window
         // and compare there (not in the middle of a sleep that ran long).
         let at_window_end = shared.position_secs();
-        assert!(feed_until(&shared, epoch, Duration::from_secs(20), || shared.position_secs() > at_window_end), "the card never woke again");
+        assert!(feed_until(&shared, epoch, test_dir::HANG_GUARD, || shared.position_secs() > at_window_end), "the card never woke again");
         let (pos, wall) = (shared.position_secs(), start.elapsed().as_secs_f64());
         stop.store(true, Ordering::Relaxed);
         card.join().unwrap();
@@ -171,6 +171,6 @@ mod tests {
         out.shared.set_playing(true);
         let epoch = out.shared.epoch();
         // not a timing bound (the thread may start late on a loaded machine): the clock runs
-        assert!(feed_until(&out.shared, epoch, Duration::from_secs(20), || out.shared.position_secs() > 0.1), "the clock runs without a card");
+        assert!(feed_until(&out.shared, epoch, test_dir::HANG_GUARD, || out.shared.position_secs() > 0.1), "the clock runs without a card");
     }
 }

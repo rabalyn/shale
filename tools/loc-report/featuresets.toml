@@ -18,13 +18,13 @@ features = ["board"]
 
 [[set]]
 name = "Drawing & media"
-features = ["drawing", "diagram", "diagram_canvas", "diagram_embed", "diagram_links", "media", "svg_safe"]
+features = ["drawing", "draw_editor", "diagram", "diagram_canvas", "diagram_embed", "diagram_links", "media", "svg_safe", "path_data", "icon_pack", "shapes", "paper"]
 
 [[set]]
 name = "Vault & files"
 features = [
     "file_drag", "vault", "vault_cache", "vault_check", "vault_consent", "vault_menu", "vault_lock", "one_state", "vault_path", "vault_state", "fsutil", "userdirs", "file_picker",
-    "known_vaults", "device_local", "data_usage", "recovery", "tree_kit", "tree_rows", "trash", "vault_watch", "templates",
+    "known_vaults", "device_details", "device_local", "data_usage", "recovery", "tree_kit", "tree_rows", "trash", "vault_watch", "templates",
 ]
 
 [[set]]
@@ -56,14 +56,18 @@ name = "Forges"
 features = ["forge"]
 
 [[set]]
+name = "Shared lists"
+features = ["shared_lists", "list_model", "waiting_changes"]
+
+[[set]]
 name = "Import & export"
 features = ["import", "importers", "sinks", "sink_doc", "clip", "addons", "docx_export", "pdf", "typst_engine", "latex_engine", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules", "push_status"]
 
 [[set]]
 name = "Settings, themes & UI shell"
 features = [
-    "app", "config", "settings", "settings_file", "theme", "themes", "fonts", "font_list", "dialog", "overlay",
-    "panels", "outline_follow", "panel_settle", "clickable", "sidebar", "sidebar_sources", "modal_sources", "open_sources", "view_sources", "panel_sources", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "key_overlay", "virtual_list", "unlinked", "focus_timer",
+    "app", "config", "settings", "settings_file", "theme", "themes", "fonts", "font_list", "dialog", "overlay", "ring", "interface_size",
+    "panels", "outline_follow", "panel_settle", "clickable", "sidebar", "sidebar_sources", "modal_sources", "open_sources", "view_sources", "panel_sources", "sidebar_ui", "layout", "keys", "keys_ui", "typed_ahead", "keymap_view", "key_badges", "key_overlay", "virtual_list", "unlinked", "focus_timer",
     "userguide", "ui_text", "text_select", "text_views", "i18n", "field_select", "link_row", "text_menu", "pulse", "messages",
 ]
 

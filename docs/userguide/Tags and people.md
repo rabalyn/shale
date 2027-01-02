@@ -101,8 +101,8 @@ A group is not a person: it is not offered as a person, not matched to mail send
 shows a **Groups** line with a link to each group the person is in.
 
 - **Inserting a group**: **Contact group…** in the Insert menu (formatting toolbar or right-click) and the `!` menu, or **Insert group…** in the command palette ([[Command palette]]), puts a group at the cursor; the question for people of a
-  template ([[Templates]]) lists the groups too, marked "(group)". Shale asks **Insert the link to the group** (one `[[Team A]]` line) or
-  **Insert all its people**, which writes a **group block**, a callout with one line for each member in the order of `members`:
+  template ([[Templates]]) lists the groups too, marked "(group)". When two groups have the same name, each is listed with the name of its address book (`Team A (Work)`), or with its place in the vault when that does not tell them apart. Shale asks **Insert the link to the group** (one `[[Team A]]` line),
+  **Insert all its people with tick boxes** (to tick off who is there; a member added later gets a box too) or **Insert all its people**, which writes a **group block**, a callout with one line for each member in the order of `members`:
 
 ```
 > [!group] [[Team A]]
@@ -113,7 +113,9 @@ shows a **Groups** line with a link to each group the person is in.
   Each person is written with the name the group gives them (`[[261212_Anna|Anna]]`). A member that no person note answers to is left
   out, and Shale says how many there are and names them.
 
-  Use the group question on a line of its own in a template, not behind a prefix such as `- `.
+  In a template, put the question on a line of its own or behind a list marker: the group block takes the place of the marker.
+  On a line `- [ ] {{people:Attendees}}`, **Insert all its people** writes the tick boxes too.
+- **In an event**: the **Attendees** field of the event dialog suggests groups too and adds all their people ([[Calendar]]).
 - **The block follows the group**: when the members of a group change, or the note of a member really changes, Shale marks the group blocks
   in the notes that link to the group (the backlinks of the group), and nothing else in those notes:
   `~~[[Anna]]~~ (removed 2026-12-14)` for a person who left, a green `(added 2026-12-14)` line at the end of the block for a new member, a

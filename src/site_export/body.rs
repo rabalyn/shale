@@ -36,6 +36,8 @@ pub struct Env<'a> {
     pub outside_media: bool,
     /// the files that a private note links to which is not published (ADDON-036, SITE-056): never copied to the site
     pub private_files: &'a BTreeSet<PathBuf>,
+    /// who made the shapes of a drawing that does not say it (SHAPE-113)
+    pub makers: &'a crate::shapes::makers::Lookup,
     /// the publish was stopped: what takes long ends
     pub cancel: &'a crate::busy::Cancel,
 }
@@ -49,6 +51,8 @@ pub struct State {
     pub outside_media: BTreeMap<String, PathBuf>,
     /// the drawings that pages embed (SITE-037): the drawing in the vault and its SVG picture
     pub drawings: BTreeMap<PathBuf, (String, (u32, u32))>,
+    /// the line of the makers below a drawing that names any, by the address of its picture (SHAPE-113)
+    pub credits: BTreeMap<String, Vec<crate::shapes::makers::Piece>>,
     /// the diagrams that pages hold (MERM-014): the name of the SVG file below `media/diagrams/`, its text and its size
     pub diagrams: BTreeMap<String, (String, (u32, u32))>,
     pub warnings: Vec<String>,
@@ -235,8 +239,12 @@ fn drawing_target(env: &Env, st: &mut State, from: &Path, rel: &Path) -> Target 
     }
     if !st.drawings.contains_key(rel) {
         match drawings::draw(env, rel, &mut st.warnings) {
-            Ok(d) => {
-                st.drawings.insert(rel.to_path_buf(), d);
+            Ok((svg, size, drawn)) => {
+                let line = drawn.line(env.makers);
+                if !line.is_empty() {
+                    st.credits.insert(format!("/{}", encode_url(&drawing_path(rel))), line);
+                }
+                st.drawings.insert(rel.to_path_buf(), (svg, size));
             }
             Err(why) => {
                 let w = format!("{}: the drawing {} is not published: {why}", crate::vault::rel_to_string(from), name);

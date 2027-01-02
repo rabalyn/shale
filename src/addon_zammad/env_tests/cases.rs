@@ -37,7 +37,7 @@ macro_rules! both {
 
 /// Syncs until `done` is true of the rig (the search index follows a change a few seconds later); the counts of the run that did it.
 fn sync_until(rig: &mut EnvRig, what: &str, done: impl Fn(&EnvRig) -> bool) -> SyncCounts {
-    let end = Instant::now() + Duration::from_secs(90);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     loop {
         let counts = rig.counts();
         if done(rig) {

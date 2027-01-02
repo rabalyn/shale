@@ -271,7 +271,7 @@ mod tests {
         // the break: copy the file without `hold_in_steps` in `copy_into`
         let job = std::thread::spawn(move || copy_into(&vault, &libs, &["@Videos/a.mp4".to_string()], DATE, &stop));
         // the job is waiting for the lock: it is not done and has written nothing
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
         while tree.waits() == 0 && std::time::Instant::now() < deadline {
             std::thread::yield_now();
         }

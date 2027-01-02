@@ -144,7 +144,7 @@ pub struct Timeline {
     /// how often the list was replaced by a first page (a view that sees a new number starts at the top)
     pub reloads: u32,
     /// Notifications: the `rank` of the newest notification the server was told is read (SOC-079)
-    pub marked: i64,
+    pub marked: super::notifications::Rank,
 }
 
 impl Timeline {
@@ -749,8 +749,8 @@ impl SocialState {
         let key = (e.account.id.clone(), feed.id.clone());
         let Some(t) = self.timelines.get_mut(&key).filter(|t| t.loaded) else { return };
         let Some(n) = super::notifications::newest(&t.posts).filter(|n| n.unread && n.rank > t.marked) else { return };
-        let (mark, rank) = (n.mark.clone(), n.rank);
-        t.marked = rank;
+        let mark = n.mark.clone();
+        t.marked = n.rank.clone();
         let (client, src, account) = (self.client_source(e), self.source.clone(), e.account.id.clone());
         let account2 = account.clone();
         run(
@@ -893,7 +893,7 @@ impl SocialState {
                                 t.cursor = page.cursor;
                                 // a fresh start: what waited or was missing is part of it
                                 t.reloads += 1;
-                                t.marked = 0;
+                                t.marked = Default::default();
                                 t.top = page.top;
                                 t.waiting.clear();
                                 t.gaps.clear();
@@ -1100,7 +1100,8 @@ mod tests {
     use crate::social::tests::post;
 
     fn wait(st: &mut SocialState, until: impl Fn(&SocialState) -> bool) {
-        for _ in 0..200 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             st.poll();
             if until(st) {
                 return;
@@ -1170,7 +1171,7 @@ mod tests {
                 let _ = tx.send(());
             }
             if let Some(rx) = gate.lock().unwrap().as_ref() {
-                let _ = rx.recv_timeout(Duration::from_secs(20));
+                let _ = rx.recv_timeout(test_dir::HANG_GUARD);
             }
         }
     }
@@ -1416,7 +1417,7 @@ mod tests {
 
     /// Wait (bounded) until the pretend server has a request in hand.
     fn arrival(rx: &std::sync::mpsc::Receiver<()>) {
-        rx.recv_timeout(Duration::from_secs(20)).expect("the request is on its way");
+        rx.recv_timeout(test_dir::HANG_GUARD).expect("the request is on its way");
     }
 
     fn labels(st: &SocialState) -> Vec<String> {

@@ -69,11 +69,12 @@ impl ShaleApp {
         if self.shortcuts_blocked() {
             return;
         }
-        if ui.memory(|m| m.has_focus(crate::forge::nav::tree_id())) {
+        let pane = self.panes.drawn();
+        if ui.memory(|m| m.has_focus(crate::forge::nav::tree_id(pane))) {
             if ui.input_mut(|i| self.keymap.poll(i, Scope::FORGE_TREE)) == Some(crate::keys::Action::FORGE_STAR) {
                 self.forge.nav.star_key = true;
             }
-        } else {
+        } else if pane == self.panes.focused {
             self.keymap.cancel(Scope::FORGE_TREE);
         }
     }
@@ -83,7 +84,9 @@ impl ShaleApp {
         self.forge_tree_keys(ui);
         let font = self.fonts.area(crate::fonts::Area::Social);
         let width = self.cfg.widths.addon_tree_width;
-        let mut env = view::Env { vault: self.vault.as_ref().map(|v| v.root.as_path()), folds: &mut self.vdata.state.tree_folds, width: &mut self.cfg.widths.addon_tree_width };
+        let pane = self.panes.drawn();
+        let place = view::Place { pane, focused: pane == self.panes.focused };
+        let mut env = view::Env { place, vault: self.vault.as_ref().map(|v| v.root.as_path()), folds: &mut self.vdata.state.tree_folds, width: &mut self.cfg.widths.addon_tree_width };
         let asks = crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.forge, r.as_ref(), &mut env));
         if width != self.cfg.widths.addon_tree_width {
             self.save_config();

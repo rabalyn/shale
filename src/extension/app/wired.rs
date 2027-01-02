@@ -645,6 +645,16 @@ impl Wired {
     }
 }
 
+impl super::AddonsApp {
+    /// The words of the actions the wired add-ons declare are made again from their manifests, which are read in the
+    /// language of the window (LANG-028): the window calls it when the language changed.
+    pub fn relabel_wired(&mut self) {
+        for (id, wired) in &mut self.wired {
+            wired.actions = self.env.installer.manifest(id).map(|m| m.actions).unwrap_or_default();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

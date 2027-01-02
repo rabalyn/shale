@@ -91,7 +91,9 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
 
 # Writing and sending
 
-- `c` compose, `r` reply, `Shift+R` reply all, `Shift+F` forward. Plain text, with attachments
+- `c` compose, `r` reply, `Shift+R` reply all, `Shift+F` forward. You can type on right away: what
+  you type while the mail to answer is still being read goes into the answer, and **Esc** gives the
+  answer up. Plain text, with attachments
   (a file, a file of the vault or a note). To, Cc and Bcc complete from your people notes
   ([[Tags and people]]) and from the people you wrote to (the mail in your Sent folder), not from
   everybody who wrote to you. In the list under the field ↑ and ↓ move the mark, **Enter** or **Tab** takes the marked

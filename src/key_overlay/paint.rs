@@ -19,7 +19,7 @@ pub fn paint(ctx: &Context, view: &View) {
     let mut bottom = screen.bottom() - MARGIN;
     let right = screen.right() - MARGIN;
     let mut row = |text: &str, opacity: f32, fill: Color32, edge: Color32| {
-        let galley = painter.layout_no_wrap(text.to_string(), FontId::monospace(FONT_SIZE), Color32::from_white_alpha(alpha(255, opacity)));
+        let galley = painter.layout_no_wrap(text.to_string(), FontId::monospace(crate::fonts::px(FONT_SIZE)), Color32::from_white_alpha(alpha(255, opacity)));
         let size = galley.size() + Vec2::new(24.0, 12.0);
         let rect = Rect::from_min_size(Pos2::new(right - size.x, bottom - size.y), size);
         painter.rect(rect, CornerRadius::same(8), fill, Stroke::new(2.0, edge), StrokeKind::Inside);

@@ -108,20 +108,20 @@ impl Rig {
     /// The person starts an action of `Work` in the vault that is bound now; returns when the add-on has it.
     fn start(&self) -> Pending {
         let pending = self.host.request(methods::INVOKE, json!({"account": "Work"}));
-        self.has_it.recv_timeout(Duration::from_secs(60)).expect("the add-on has the action");
+        self.has_it.recv_timeout(test_dir::HANG_GUARD).expect("the add-on has the action");
         pending
     }
 
     /// The pretend server answers: the add-on asks for the vault, and this is what the host answered it.
     fn go(&self) -> Result<Value, RpcError> {
         self.steps.send(Step::Go).expect("the add-on is there");
-        self.outcomes.recv_timeout(Duration::from_secs(60)).expect("the add-on tells the answer to its proposal")
+        self.outcomes.recv_timeout(test_dir::HANG_GUARD).expect("the add-on tells the answer to its proposal")
     }
 }
 
 /// The answer to an action: `done`.
 fn finished(pending: &Pending) -> Value {
-    pending.wait(Duration::from_secs(60)).expect("an answer in time").expect("an answer that is not an error")
+    pending.wait(test_dir::HANG_GUARD).expect("an answer in time").expect("an answer that is not an error")
 }
 
 /// The add-on's proposal was refused because its action belongs to a vault that is not open any more.
@@ -174,7 +174,7 @@ fn ext_411_an_add_on_that_ends_in_the_middle_of_an_action_frees_the_table_and_th
     let pending = r.start();
     r.s.bind(Some(&r.b), "addons");
     r.steps.send(Step::Die).expect("the add-on is there");
-    assert!(pending.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "the add-on stopped");
+    assert!(pending.wait(test_dir::HANG_GUARD).expect("an answer in time").is_err(), "the add-on stopped");
     wait_for("the add-on to be started again", || r.host.starts() >= 2 && r.host.status() == Status::Running);
     let second = r.start();
     assert!(r.go().is_ok(), "nothing of the action that ended with the add-on is remembered");
@@ -191,7 +191,7 @@ fn ext_411_an_action_whose_request_is_too_long_is_answered_at_once_with_the_host
     // the person starts an action of vault A whose params are over one line: the host cannot send it, and the add-on never gets it
     let too_long = r.host.request(methods::INVOKE, json!({"account": "Work", "pad": "x".repeat(MAX_LINE)}));
     // the break: in the `Unsent::TooLong` arm of `send_request` (host.rs) keep the reply (`self.pending.insert(id, reply)`) instead of `reply.answer(...)`: nothing answers, and this wait ends after 60 s without an answer
-    let e = too_long.wait(Duration::from_secs(60)).expect("an answer in time").unwrap_err();
+    let e = too_long.wait(test_dir::HANG_GUARD).expect("an answer in time").unwrap_err();
     assert_eq!(e.code, MESSAGE_TOO_LONG, "{}", e.message);
     assert!(r.has_it.try_recv().is_err(), "the add-on never got the action");
     // the request is forgotten at once: vault B is bound, and an ordinary action there is served
@@ -233,7 +233,7 @@ fn ext_412_the_window_is_woken_after_the_open_requests_of_an_add_on_that_ended_a
     assert!(r.s.earlier_open());
     log.lock().unwrap().clear();
     r.steps.send(Step::Die).expect("the add-on is there");
-    assert!(pending.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "the add-on stopped");
+    assert!(pending.wait(test_dir::HANG_GUARD).expect("an answer in time").is_err(), "the add-on stopped");
     // the break: in `answer_open` (host.rs) take out the wake after the requests were answered: the wake of the failure's status comes before them
     wait_for_a_wake_after_the_requests_are_forgotten(&log);
     assert!(!r.s.earlier_open());
@@ -248,7 +248,7 @@ fn ext_412_the_window_is_woken_after_a_request_that_is_refused_in_the_pause_afte
     // (another vault is bound, so the action's request is an earlier one while it is open)
     r.s.bind(Some(&r.b), "addons");
     r.steps.send(Step::Die).expect("the add-on is there");
-    assert!(pending.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "the add-on stopped");
+    assert!(pending.wait(test_dir::HANG_GUARD).expect("an answer in time").is_err(), "the add-on stopped");
     wait_for("the add-on to be in its pause", || matches!(r.host.status(), Status::Restarting { .. }));
     // (the wake that goes with the end of the add-on's request is in the log before it is cleared, or it could be taken for the one of the refusal)
     wait_for_a_wake_after_the_requests_are_forgotten(&log);
@@ -256,7 +256,7 @@ fn ext_412_the_window_is_woken_after_a_request_that_is_refused_in_the_pause_afte
     r.s.bind(None, "addons");
     log.lock().unwrap().clear();
     let refused = r.host.request(methods::INVOKE, json!({"account": "Work"}));
-    assert!(refused.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "refused: the add-on is restarting");
+    assert!(refused.wait(test_dir::HANG_GUARD).expect("an answer in time").is_err(), "refused: the add-on is restarting");
     // the break: in `on_request` (host.rs) answer the request of the `Phase::Waiting` arm with `reply.answer(..)` and no wake: nothing wakes the window in the pause
     wait_for_a_wake_after_the_requests_are_forgotten(&log);
 }
@@ -269,7 +269,7 @@ fn ext_412_the_window_is_woken_after_a_request_that_could_not_be_sent_is_forgott
     // the services are unbound: the one open request is the one that is too long
     r.s.bind(None, "addons");
     let too_long = r.host.request(methods::INVOKE, json!({"account": "Work", "pad": "x".repeat(MAX_LINE)}));
-    assert_eq!(too_long.wait(Duration::from_secs(60)).expect("an answer in time").unwrap_err().code, MESSAGE_TOO_LONG);
+    assert_eq!(too_long.wait(test_dir::HANG_GUARD).expect("an answer in time").unwrap_err().code, MESSAGE_TOO_LONG);
     // the break: in the `Unsent::TooLong` arm of `send_request` (host.rs) answer with `reply.answer(..)` and no wake: the wakes of the add-on's start saw the request open
     wait_for_a_wake_after_the_requests_are_forgotten(&log);
 }

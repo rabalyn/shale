@@ -39,7 +39,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("ctrl_to_follow", "true: a link is followed only with Ctrl+click; false: a plain click follows it."),
     ("new_notes_next_to_current", "true: a note made from a red link goes next to the current note; false: into the vault's top folder."),
     ("update_links_on_rename", "true: renaming a note changes the links to it in other notes."),
+    ("interface_size", "The size of the whole window in percent, 80 to 200 (Settings > Fonts, Ctrl+Plus, Ctrl+Minus or Ctrl and the mouse wheel). It is saved on this computer."),
     ("dark_canvas", "true: drawings are drawn on a dark canvas."),
+    ("signal_tints", "true: the boxes of devices in a drawing are tinted by their place in the signal way; the files are not changed."),
     ("language", "The language of the window: \"system\" (the language of the computer; English when Shale has none for it), \"en\", \"de\", or the name of a file in the i18n folder next to this file without .ftl (Settings > Appearance)."),
     ("theme", "The colours of the window. A theme is a built-in one or an Alacritty theme file in the themes folder next to this file (Settings > Appearance)."),
     ("theme.name", "The theme by name, such as \"Shale\", \"Dracula\" or the name of a file in the themes folder. An unknown name gives Shale."),
@@ -177,6 +179,10 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("mail_undo_secs", "Seconds a sent mail waits in the outbox, where it can be pulled back; 0: send at once."),
     ("mail_encryption_consent", "When the consent to decrypted local mail storage was given. Without this line encryption is off. Do not add it by hand."),
     ("auto_convert_canvas", "true: opening an Obsidian canvas turns it into an editable drawing without asking."),
+    ("cable_colours", "true: a drawing that is opened shows its cables in colours; set to what was last chosen."),
+    ("cable_colours_by_kind", "true: the colours of the cables are one hue for each kind of wiring, not one for each cable."),
+    ("cable_hues", "The colour of each kind of cable that is not the default one (Settings > Drawings), by group: picture, extension, network, fibre, audio, control, usb, power, other."),
+    ("cable_hues.*", "A colour: red, orange, green, cyan, blue, violet, yellow, brown, grey, or #rrggbb."),
     ("docx_import", "true: a Word file (.docx) that is dropped or added in the Import dialog becomes a note, made by pandoc (Settings > Import). false: it is saved as an attachment."),
     ("pandoc_path", "The pandoc program for the Word import. Empty: it is looked for in PATH and the usual places."),
     (
@@ -267,6 +273,10 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("updates.release_notes", "true: the first start of a new version opens its release notes, and those of the versions skipped on the way, in a tab; false: they open only when you ask in Settings > Updates. A fresh install and a return to an older version never open them."),
     ("dismissed_hints", "The hints that you dismissed for good on this computer, by id (such as the line of the template menu that offers to set up an add-on). Settings > Templates lists them and shows one again."),
     ("addons_move_yes", "The vaults whose source folders (the chat archive, the mail and social imports, the web clips) Shale may move into the addons folder on this computer, by their full path. Shale writes a vault here when you press Move in its question, or Move now in Settings > Vault; without the line it asks before it moves anything. It is never kept inside the vault. Remove a line and Shale asks again."),
+    ("shared_lists_side", "The list the side bar showed last, for each add-on with shared lists. It is written by Shale when you choose a list in the panel; the three values are the ids the add-on gave."),
+    ("shared_lists_side.addon", "The id of the add-on."),
+    ("shared_lists_side.account", "The id of the account."),
+    ("shared_lists_side.list", "The id of the list."),
     ("enabled_addons", "The add-ons that are switched on, by id, such as [\"zammad\"] (Settings > Add-ons). An add-on that is not in the list never starts; one that is starts only when something needs it, and stops again when it is idle. The id of an add-on that is not installed stays in the list."),
     ("focus_timer", "The focus timer (Settings > Focus timer): a pomodoro-style timer that runs presets of work and break phases."),
     ("focus_timer.sound", "true: a sound plays when a phase ends (each phase says which); false: none."),
@@ -286,6 +296,8 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.tasks", "Open tasks that are due today or overdue."),
     ("notifications.tasks.enabled", "Notify about tasks that are due today or overdue (true) or not (false). Looked at once when a vault is opened and once a day."),
     ("notifications.tasks.min_minutes", "The least time between two notifications about tasks, in minutes (0 to 1440). Tasks that come in sooner are held and become one notification; 0 notifies every time."),
+    ("notifications.popup_width", "The width of the bell's window in points; dragging its edges changes it. At least 260, at most the window."),
+    ("notifications.popup_height", "The height of the bell's window in points; dragging its edges changes it. At least 240, at most the room above the bell."),
     ("notifications.message_seconds", "How long a short message and a notification card stay in the corner, in seconds (2 to 60; 8 by default), or 0: until you close them. While the pointer is on one, its time stands."),
     ("notifications.system", "When Shale also tells the operating system's notification service about a notification (a desktop notification; a click on it opens the item): off, background (only while Shale's window does not have the focus; the default) or always. It shows the source, the place, the sender and the title, never message text. Do not disturb holds it too."),
     ("notifications.sounds", "The sounds that play with notifications, one group per source (tasks, calendar, feeds, mail). The focus timer plays its own sounds, set under focus_timer."),
@@ -671,6 +683,7 @@ mod tests {
             enabled_addons: vec!["zammad".into()],
             dismissed_hints: vec!["templates.sink-hint".into()],
             addons_move_yes: vec!["/w/vault".into()],
+            interface: crate::config::InterfaceCfg { shared_lists_side: vec![crate::config::SideList { addon: "lists".into(), account: "a1".into(), list: "l1".into() }], ..Default::default() },
             keyboard_layout: Some("de".into()),
             widths: crate::config::WidthsCfg { left_sidebar_width: Some(280), right_sidebar_width: Some(310), addon_tree_width: Some(333) },
             mail_encryption_consent: Some("2026-11-14 12:00".into()),
@@ -708,6 +721,7 @@ mod tests {
         };
         c.keybindings.insert("some.action".into(), vec!["Ctrl+K".into()]);
         c.keybindings.insert("cleared".into(), vec![]);
+        c.interface.cable_hues = serde_json::json!({"picture": "#102030"});
         c.calendar.calendar_own_addresses.insert("ada@example.com".into(), vec!["shared@example.com".into()]);
         c
     }

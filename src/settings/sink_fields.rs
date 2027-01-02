@@ -4,7 +4,7 @@
 //! `sinks.<add-on id>.<sink>.<field>`, which `app/sinks_ui.rs` names in its drawing.
 
 use super::addon_tabs;
-use super::registry::Extra;
+use super::registry::{with_english, Extra};
 use super::rows_ui;
 use super::SettingsTab;
 use crate::addon_settings::rows::Rows;
@@ -12,6 +12,7 @@ use crate::extension::app::AddonsApp;
 use crate::sinks::settings;
 use crate::vault_state::VaultSettings;
 use serde_json::Value;
+use shale_source_protocol::SinkDecl;
 
 /// The anchor of the section of a sink.
 pub fn section_anchor(addon: &str, sink: &str) -> String {
@@ -38,19 +39,30 @@ pub fn extras(app: &AddonsApp, vault: &VaultSettings) -> Vec<Extra> {
     for shipped in app.installed() {
         let addon = shipped.id;
         let tab = SettingsTab::Addon(addon_tabs::key_of(app, &addon));
+        let english = app.english_manifest(&addon).map(|m| m.sinks).unwrap_or_default();
         for decl in app.sink_decls(&addon) {
-            out.push(Extra { id: section_anchor(&addon, &decl.id), tab, label: decl.name.clone(), help: format!("{} push dry run check the connection", decl.push_label) });
-            let Some(props) = decl.settings_schema.as_ref().and_then(|s| s.get("properties")).and_then(Value::as_object) else { continue };
-            for (name, prop) in props {
-                let title = prop.get("title").and_then(Value::as_str).unwrap_or(name);
-                let help = prop.get("description").and_then(Value::as_str).unwrap_or_default();
-                out.push(Extra { id: field_anchor(&addon, &decl.id, name), tab, label: format!("{}: {title}", decl.name), help: help.to_string() });
-                if prop.get("type").and_then(Value::as_str) == Some("array") {
-                    let mine = settings::read(vault, &addon, &decl.id);
-                    if let Ok((spec, list)) = rows_of(name, prop, mine.values.get(name)) {
-                        out.extend(rows_ui::extras(tab, &field_anchor(&addon, &decl.id, name), &decl.name, title, &spec, &Value::Array(list)));
-                    }
-                }
+            let rows = sink_extras(tab, &addon, &decl, vault);
+            match english.iter().find(|en| en.id == decl.id) {
+                Some(en) => out.extend(with_english(rows, sink_extras(tab, &addon, en, vault))),
+                None => out.extend(rows),
+            }
+        }
+    }
+    out
+}
+
+/// The rows of the search for the section of sink `decl` of add-on `addon`.
+fn sink_extras(tab: SettingsTab, addon: &str, decl: &SinkDecl, vault: &VaultSettings) -> Vec<Extra> {
+    let mut out = vec![Extra { id: section_anchor(addon, &decl.id), tab, label: decl.name.clone(), help: format!("{} push dry run check the connection", decl.push_label), also: String::new() }];
+    let Some(props) = decl.settings_schema.as_ref().and_then(|s| s.get("properties")).and_then(Value::as_object) else { return out };
+    for (name, prop) in props {
+        let title = prop.get("title").and_then(Value::as_str).unwrap_or(name);
+        let help = prop.get("description").and_then(Value::as_str).unwrap_or_default();
+        out.push(Extra { id: field_anchor(addon, &decl.id, name), tab, label: format!("{}: {title}", decl.name), help: help.to_string(), also: String::new() });
+        if prop.get("type").and_then(Value::as_str) == Some("array") {
+            let mine = settings::read(vault, addon, &decl.id);
+            if let Ok((spec, list)) = rows_of(name, prop, mine.values.get(name)) {
+                out.extend(rows_ui::extras(tab, &field_anchor(addon, &decl.id, name), &decl.name, title, &spec, &Value::Array(list)));
             }
         }
     }

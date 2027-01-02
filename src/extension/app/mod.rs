@@ -95,10 +95,18 @@ use wired::Wired;
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// The features the window offers add-on `id` in the `ssp/hello` of its host (EXT-094, EXT-104, EXT-105, EXT-300): the accounts', those of its families, the services' (EXT-101
-/// to EXT-103), the chat ones and the forge one. The one list: [`AddonsApp::start`] and the tests that play the window's host (`testkit::window_hello`, #1467) both make it here.
+/// to EXT-103), the chat ones, the forge one, the link source, the shared lists and the texts. The one list: [`AddonsApp::start`] and the tests that play the window's host (`testkit::window_hello`, #1467) both make it here.
 pub(crate) fn host_features(id: &str, manifest: Option<&Manifest>, services: &Services) -> Vec<String> {
     let accounts = super::accounts::FEATURES.iter().copied().chain(super::accounts::family_features(manifest).iter().copied());
-    accounts.chain(services.features()).chain(super::chat::services::features(id, manifest)).chain(super::forge::features(id)).chain(super::link_source::features(manifest)).map(str::to_string).collect()
+    accounts
+        .chain(services.features())
+        .chain(super::chat::services::features(id, manifest))
+        .chain(super::forge::features(id))
+        .chain(super::link_source::features(manifest))
+        .chain(super::lists::features(manifest))
+        .chain(super::texts::features(manifest))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Makes the launcher of an add-on's helper: a helper process in the app (EXT-107: the Zammad add-on in process on Windows and macOS), an in-process source in a test.
@@ -251,6 +259,8 @@ pub struct AddonsApp {
     pub link_searches: super::link_source::Searches,
     /// A screenshot run that shows the link sources (DEV-007): searches and cards are answered from a made-up table instead of being sent.
     pub link_demo: Option<super::link_demo::LinkDemo>,
+    /// The shape sets that the add-ons ship, and the vault's own, read in the background (SHAPE-026).
+    pub shapes: crate::shapes::Shelf,
     /// The form of the account that is added or edited on Settings → Add-ons (EXT-104).
     form: Option<Form>,
     /// The logins registry (EXT-194) as the window last told it: the accounts that name a login are told its address and name, and their connections
@@ -344,6 +354,7 @@ impl AddonsApp {
             link_asker: Default::default(),
             link_searches: Default::default(),
             link_demo: None,
+            shapes: Default::default(),
             form: None,
             logins: Vec::new(),
             runs: Arc::default(),
@@ -559,6 +570,10 @@ impl AddonsApp {
         if let Some(running) = self.hosts.get(id) {
             running.host.ensure_started();
             return Ok(());
+        }
+        // without its English texts an add-on is not started (LANG-019)
+        if let Some(why) = crate::extension::texts::unusable(id) {
+            return Err(format!("{name} is not started: {why}"));
         }
         // a layout that collides with another installed add-on's would take its notes for its own (EXT-095)
         if let Some(why) = self.layout_collision(id) {
@@ -803,6 +818,9 @@ impl AddonsApp {
     /// Every frame, on the UI thread, without waiting: stops what is no longer switched on (`enabled`), and returns the
     /// words for each add-on that has just fallen into a crash loop, once per crash loop (EXT-002).
     pub fn tick(&mut self, enabled: &[String]) -> Vec<String> {
+        if self.cached.follow_texts(enabled) {
+            self.settings = settings::Settings::load(self.env.installer.as_ref());
+        }
         self.refresh_runs(enabled);
         let off: Vec<String> = self.hosts.keys().chain(self.preparing.keys()).filter(|id| !enabled.contains(id)).cloned().collect();
         for id in off {

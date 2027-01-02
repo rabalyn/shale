@@ -44,12 +44,16 @@ struct DrawingRead {
 pub(super) struct Outcome {
     scan: Scan,
     drawings: Vec<DrawingRead>,
+    /// The folder of the vault was not there: nothing of this scan is taken in (DATA-050)
+    gone: bool,
+    /// The folder went away or came back since the look before: the window has to say it or stop saying it
+    told_changed: bool,
 }
 
 impl Outcome {
     /// Whether the window has anything to take in: the scan found something new, or an open drawing has another file or can be read again.
     fn is_news(&self) -> bool {
-        self.scan.is_news() || self.drawings.iter().any(|d| d.text.is_ok() || d.meta != d.probe.seen)
+        self.told_changed || (!self.gone && (self.scan.is_news() || self.drawings.iter().any(|d| d.text.is_ok() || d.meta != d.probe.seen)))
     }
 }
 
@@ -174,7 +178,14 @@ impl RescanState {
 /// The scan itself: the file system work of a rescan, nothing of the app's state.
 pub(super) fn scan(input: ScanInput, probes: Vec<DrawingProbe>) -> Outcome {
     let root = input.root().to_path_buf();
+    // (looked at before and after the walk: a folder that goes while it runs reads as empty)
+    let before = (crate::vault::place::was_refused(&root), crate::vault::place::replaced(&root));
+    let there = crate::vault::place::check_again(&root).is_ok();
     let scan = input.run();
+    let gone = !there || crate::vault::place::check(&root).is_err();
+    if !gone {
+        crate::vault::place::seen(&root);
+    }
     let drawings = probes
         .into_iter()
         .filter_map(|probe| {
@@ -187,7 +198,7 @@ pub(super) fn scan(input: ScanInput, probes: Vec<DrawingProbe>) -> Outcome {
             Some(DrawingRead { probe, meta, text })
         })
         .collect();
-    Outcome { scan, drawings }
+    Outcome { scan, drawings, gone, told_changed: before != (gone, crate::vault::place::replaced(&root)) }
 }
 
 /// Run a scan on a thread of its own. Its end wakes the window when it brings something, failed, or is `awaited`; a scan that takes so
@@ -300,6 +311,10 @@ impl ShaleApp {
     /// it is saved (DATA-003). Everything is compared with the state of now: a result of a scan
     /// that started before a save or before the vault changed does not overwrite either.
     fn apply_outcome(&mut self, outcome: Outcome) {
+        // the index, the open tabs and their undo histories stay as they are: a folder that is gone is no vault with everything deleted (DATA-050)
+        if outcome.gone {
+            return;
+        }
         self.release_unplaced();
         let Some(v) = self.vault.as_mut() else { return };
         let Some(changed) = v.apply_scan(outcome.scan) else { return };
@@ -310,7 +325,9 @@ impl ShaleApp {
                 if !doc.dirty {
                     // (not for a buffer that holds the very text Shale's reading failed on: the entry has none, DATA-034)
                     if let Some(n) = v.notes.get(&rel).filter(|n| !doc.holds_failed_text(n)) {
+                        let was = doc.base;
                         doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
+                        v.outside.taken(&rel, was, doc.base);
                     }
                 }
             }
@@ -326,6 +343,7 @@ impl ShaleApp {
                 if Stamp::of(&text) != d.base || d.error.is_some() {
                     let fresh = DrawingDoc::new(read.probe.rel.clone(), &text);
                     self.scenes.put(&read.probe.rel, fresh.scene.clone());
+                    v.outside.taken(&read.probe.rel, d.base, fresh.base);
                     *d = fresh;
                 }
             }
@@ -356,8 +374,15 @@ impl ShaleApp {
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(rel, d)| !d.dirty && differs(rel, d)).map(|(rel, _)| rel.clone()).collect();
         let changed_drawing = |rel: &PathBuf, d: &DrawingDoc| crate::fsutil::read_to_string(v.abs(rel)).is_ok_and(|t| Stamp::of(&t) != d.base);
         let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(rel, d)| !d.dirty && changed_drawing(rel, d)).map(|(rel, _)| rel.clone()).collect();
-        let texts: Vec<PathBuf> = self.text_tabs.keys().cloned().collect();
-        for rel in notes.iter().chain(&drawings).chain(&texts) {
+        // another version than a buffer had is not Shale's writing: a move rewrites the links of open notes in their buffers, after this
+        // (DATA-047)
+        let other_version = |rel: &&PathBuf| v.notes.get(*rel).zip(self.notes.get(*rel)).is_some_and(|(n, d)| Stamp::of(&n.text) != d.base);
+        notes.iter().filter(other_version).chain(&drawings).for_each(|rel| v.outside.mark(rel));
+        // (a text tab marks its file itself, when what it reads is another version)
+        for (rel, tab) in &mut self.text_tabs {
+            tab.take_disk(&v.abs(rel));
+        }
+        for rel in notes.iter().chain(&drawings) {
             self.reload_buffer(rel);
         }
         self.empty_vanished_tabs();
@@ -365,8 +390,9 @@ impl ShaleApp {
 
     fn empty_vanished_tabs(&mut self) {
         let Some(v) = self.vault.as_ref() else { return };
-        // (a buffer whose file nobody can place keeps its tab: the text in it has to stay in sight)
-        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).chain(v.unplaced.iter().cloned()).collect();
+        // (a buffer whose file nobody can place keeps its tab, and one with unsaved edits too, whose file a drive that went takes out of the scan
+        // (DATA-064): the text in it has to stay in sight)
+        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).chain(v.unplaced.iter().cloned()).chain(self.dirty_buffers()).collect();
         for t in self.all_tabs_mut() {
             if let Some(p) = t.view.path() {
                 if !files.contains(p) {

@@ -234,3 +234,35 @@ fn edit_478_a_merge_of_a_template_into_a_row_of_links_keeps_each_link_whole() {
     assert_eq!(values[0].1, ["[[Anna]]", "[[Ben]]", "[[Carl]]"], "{out}");
     assert!(out.contains("\"[[Carl]]\""), "quoted, so it stays valid YAML: {out}");
 }
+
+// spec: TPL-114
+#[test]
+fn tpl_114_a_list_the_note_holds_already_is_the_same_and_no_question() {
+    // the break: `held_lists_are_same` returns `self`
+    let note = "---\ntags: [Project, decision]\n---\nB\n";
+    for template in ["---\ntags: [decision]\n---\n", "---\ntags: [decision, project]\n---\n", "---\ntags: [\" DECISION \"]\n---\n"] {
+        let plan = merge::plan(note, template, &Owned::default()).held_lists_are_same();
+        assert!(plan.asks.is_empty(), "{template:?}");
+        assert_eq!(plan.same, ["tags"], "{template:?}");
+        assert_eq!(merge::apply(note, &plan, &[]), note);
+    }
+}
+
+// spec: TPL-114
+#[test]
+fn tpl_114_a_new_entry_or_a_scalar_still_asks() {
+    // the break: count a list as held when any entry of it is, or drop the `list` tests of `held_lists_are_same`
+    for (note, template) in [("tags: [a, b]", "tags: [a, c]"), ("tags: [a]", "tags: a b"), ("tags: a", "tags: [b]"), ("status: open", "status: done")] {
+        let plan = merge::plan(&format!("---\n{note}\n---\n"), &format!("---\n{template}\n---\n"), &Owned::default()).held_lists_are_same();
+        assert_eq!(plan.asks.len(), 1, "{note} / {template}");
+        assert!(plan.same.is_empty(), "{note} / {template}");
+    }
+}
+
+// spec: TPL-086, TPL-114
+#[test]
+fn tpl_114_the_plan_of_update_from_event_still_asks_about_a_shorter_list() {
+    // the break: call `held_lists_are_same` at the end of `plan`
+    let plan = merge::plan("---\nattendees: [Anna, Ben]\n---\n", "---\nattendees: [Anna]\n---\n", &Owned::default());
+    assert_eq!(plan.asks.len(), 1);
+}

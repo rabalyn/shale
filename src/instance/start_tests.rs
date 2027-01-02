@@ -67,7 +67,7 @@ fn crash_007_a_lock_that_is_held_by_a_crashed_shale_that_still_answers_is_never_
 }
 
 fn claim_after_release(dir: &Path) -> Found {
-    Found::from(&claim(dir, Duration::from_secs(5)))
+    Found::from(&claim(dir, test_dir::HANG_GUARD))
 }
 
 // spec: CRASH-007

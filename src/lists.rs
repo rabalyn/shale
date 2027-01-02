@@ -187,7 +187,7 @@ fn outdent_line(line: &str) -> (String, usize) {
 
 /// Enter, Tab and Shift+Tab of one frame on the text `text` with the selection `sel` (bytes), the keys of a list in the note editor
 /// (EDIT-005) and in the text box of the capture window (TPL-035): Enter with the cursor on a list item continues it (`on_enter` is
-/// tried when the line is no list item: the editor's carousel), Tab and Shift+Tab indent or outdent the lines of the selection. A key
+/// tried when the line is no list item: a carousel, an attendee list, a quote), Tab and Shift+Tab indent or outdent the lines of the selection. A key
 /// that did something is taken out of `input`, so the text box does not see it; Shift+Enter and the other chords are left alone.
 /// Returns the new text and the new selection, or none when no key applied.
 pub fn take_key_edit(input: &mut eframe::egui::InputState, text: &str, sel: Range<usize>, on_enter: impl FnOnce(&str, usize) -> Option<(String, usize)>) -> Option<(String, Range<usize>)> {

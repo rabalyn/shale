@@ -126,7 +126,7 @@ put 755 "$src/shale" "$program"
 for f in "$src"/shale-source-*; do
     [ -f "$f" ] || continue
     case $f in
-        *.toml) put 644 "$f" "$bindir/${f##*/}" ;;
+        *.toml | *.json | *.txt) put 644 "$f" "$bindir/${f##*/}" ;;
         *) put 755 "$f" "$bindir/${f##*/}" ;;
     esac
 done

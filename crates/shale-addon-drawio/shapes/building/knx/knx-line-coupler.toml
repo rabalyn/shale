@@ -1,0 +1,23 @@
+format = 1
+name = "KNX line coupler"
+description = "Joins two KNX lines."
+role = "router"
+keywords = ["bus"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "knx-main"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "Main line"
+cables = "several"
+
+[[ports]]
+id = "knx-sub"
+kind = "knx"
+dir = "both"
+side = "right"
+label = "Sub line"
+cables = "several"

@@ -910,8 +910,26 @@ fn find_due(text: &str) -> Option<String> {
     None
 }
 
-/// Toggle a task checkbox at `check_offset` in `text`. Returns true if changed.
+/// Whether the byte `at` of `text` is the mark between the brackets of a task, also of one behind quote marks (TASK-012). Comments are blank here,
+/// as where the tasks are found and drawn (EDIT-157).
+fn is_task_mark(text: &str, at: usize) -> bool {
+    let text = &*comments::mask(text);
+    let (Some(before), Some(after)) = (text.get(..at), text.get(at..)) else { return false };
+    let start = before.rfind('\n').map_or(0, |n| n + 1);
+    let end = after.find('\n').map_or(text.len(), |n| at + n);
+    let mut item = text[start..end].trim_end_matches('\r');
+    while let Some(quoted) = item.trim_start().strip_prefix('>') {
+        item = quoted;
+    }
+    let cut = text[start..end].trim_end_matches('\r').len() - item.len();
+    parse_task_line(item).is_some_and(|(mark, ..)| start + cut + mark == at)
+}
+
+/// Toggle a task checkbox at `check_offset` in `text`. Returns true if changed; a place that is not the mark of a task changes nothing (TASK-012).
 pub fn toggle_task_at(text: &mut String, check_offset: usize) -> bool {
+    if !is_task_mark(text, check_offset) {
+        return false;
+    }
     match text.as_bytes().get(check_offset) {
         Some(b' ') => {
             text.replace_range(check_offset..check_offset + 1, "x");

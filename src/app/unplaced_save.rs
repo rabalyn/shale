@@ -68,7 +68,7 @@ impl ShaleApp {
     pub(crate) fn unplaced_bar(&mut self, ui: &mut Ui, rel: &Path) {
         // a canvas is only shown: nothing to save, but the view does not show it as if its file were there
         if self.drawings.get(rel).is_some_and(|d| d.read_only.is_some()) && self.is_gone(rel) {
-            ui.label(RichText::new(tr_args("unplaced-canvas-gone", &[("name", rel_to_string(rel).as_str())])).small().color(crate::theme::palette().link_missing));
+            ui.label(RichText::new(tr_args("unplaced-canvas-gone", &[("name", rel_to_string(rel).as_str())])).color(crate::theme::palette().link_missing));
             return;
         }
         let Some(kind) = self.unplaced_kind(rel) else { return };
@@ -80,7 +80,7 @@ impl ShaleApp {
         };
         if !said {
             let why = tr_args("move-job-unplaced", &[("name", rel_to_string(rel).as_str())]);
-            ui.label(RichText::new(why).small().color(crate::theme::palette().link_missing));
+            ui.label(RichText::new(why).color(crate::theme::palette().link_missing));
         }
         if ui.button(tr("unplaced-save-as-button")).clicked() {
             self.ask_save_unplaced(ui.ctx(), rel);
@@ -171,7 +171,7 @@ impl ShaleApp {
         let gone = || tr("unplaced-save-as-taken");
         match kind {
             BufferKind::Note => self.notes.get(rel).map(|d| Content::Text(d.text.to_string())).ok_or_else(gone),
-            BufferKind::Drawing => self.drawings.get(rel).ok_or_else(gone)?.file_text().map(Content::Text),
+            BufferKind::Drawing => self.drawings.get_mut(rel).ok_or_else(gone)?.text_to_save().map(Content::Text),
             BufferKind::Text => {
                 let doc = self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).ok_or_else(gone)?;
                 doc.render()

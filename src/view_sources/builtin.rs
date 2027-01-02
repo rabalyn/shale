@@ -46,7 +46,8 @@ pub fn registry() -> Registry<ViewSourceDesc> {
             saved: |app, _| Some(SavedTab { mail: app.mail.saved_place(), ..source_tab(SavedTab::MAIL) }),
             // Space and f are mail keys (MAIL-061, MAIL-110)
             vim_normal: false,
-            main_keys: Some(|app, ctx| app.mail.compose.is_none() && !app.mail.away && !ctx.text_edit_focused()),
+            // while an answer is waited for a space is text for it, no start of a sequence (MAIL-264)
+            main_keys: Some(|app, ctx| app.mail.compose.is_none() && app.mail.kbd.answering.is_none() && !app.mail.away && !ctx.text_edit_focused()),
             own_pane_keys: true,
         },
         ViewSourceDesc {
@@ -92,6 +93,7 @@ fn draw_calendar(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
     let monday = app.cfg.calendar.week_starts_monday;
     app.refresh_meeting_notes();
     let mut act = None;
+    app.cal.main.set_keys_elsewhere(!app.pane_has_keys());
     let font = app.fonts.area(crate::fonts::Area::Calendar);
     crate::fonts::with_area(ui, &font, |ui| {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
@@ -108,6 +110,8 @@ fn draw_mail(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
     app.ensure_mail_vault();
     let modal_open = app.modal.is_some();
     app.mail.away = app.tree.sel.is_some() || app.search.sel.is_some();
+    app.mail.kbd.elsewhere = !app.pane_has_keys();
+    app.mail.kbd.badges = app.key_badges(ui);
     let font = app.fonts.area(crate::fonts::Area::Mail);
     let acts = crate::fonts::with_area(ui, &font, |ui| app.mail.show(ui, &app.cfg, &mut app.keymap, modal_open));
     for a in acts {

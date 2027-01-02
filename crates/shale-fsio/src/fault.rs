@@ -100,10 +100,40 @@ struct State {
     plans: Vec<Plan>,
     seen: Vec<Step>,
     crashed: bool,
+    /// how many [`Aside`] live
+    aside: usize,
+    /// an [`Aside`] changes nothing ([`arm_everywhere`])
+    everywhere: bool,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+/// While it lives, the steps of this thread are not counted and no fault fires (a crash that fired before still stops everything).
+pub struct Aside(());
+
+/// For writes into a scratch folder of the program in the middle of a longer action: a test that lets the n-th write fail means the files of the
+/// person, whatever the program writes beside them.
+pub fn aside() -> Aside {
+    STATE.with(|s| s.borrow_mut().aside += 1);
+    Aside(())
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.aside = s.aside.saturating_sub(1);
+        });
+    }
+}
+
+/// [`arm`] for a test of those scratch writes themselves: they count and can fail like any other, an [`Aside`] changes nothing.
+pub fn arm_everywhere(step: Step, skip: usize, fault: Fault) -> Armed {
+    let armed = arm(step, skip, fault);
+    STATE.with(|s| s.borrow_mut().everywhere = true);
+    armed
 }
 
 /// Clears a fault when it is dropped.
@@ -180,6 +210,9 @@ pub fn hit(step: Step) -> io::Result<()> {
         let mut s = s.borrow_mut();
         if s.crashed {
             return Do::Fail(error_of(&Fault::Crash));
+        }
+        if s.aside > 0 && !s.everywhere {
+            return Do::Pass;
         }
         s.seen.push(step);
         let mut fire = None;

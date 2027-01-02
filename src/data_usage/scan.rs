@@ -369,6 +369,13 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Calendar trash", &p.calendar_trash, |_| true));
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
     lines.push(chat_held_line(&p.chat_held));
+    for (addon, folder) in crate::extension::lists::kept::folders(&p.addon_host) {
+        lines.push(folder_line(&format!("Kept shared lists of {addon}"), &folder, |_| true));
+    }
+    // changes that the server does not have yet: the person's own data, which no cache cleaning removes
+    for (addon, folder) in crate::extension::lists::waiting_folders(&p.addon_host) {
+        lines.push(folder_line(&format!("Shared list changes that wait, of {addon}"), &folder, |_| true));
+    }
     lines.push(folder_line("Unsent post", &p.post_draft, |_| true));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
     if let Some(v) = p.vault.as_ref().filter(|v| !crate::git::uses_repo(v)) {

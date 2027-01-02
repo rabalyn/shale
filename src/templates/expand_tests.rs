@@ -351,3 +351,25 @@ fn tpl_106_a_group_picked_for_the_attendee_list_goes_in_as_a_quote_with_open_tic
     let e = made("> [!attendees]\n> - [ ] {{people:Who}}\n\nEnd\n", &["> [!group] [[T]]\n> - [[A]]\n[[Cy]]"]);
     assert_eq!(e.text, "> [!attendees]\n> > [!group] [[T]]\n> > - [ ] [[A]]\n> - [ ] [[Cy]]\n\nEnd\n");
 }
+
+// spec: PPL-080
+#[test]
+fn ppl_080_a_group_on_a_tick_line_is_the_block_with_open_boxes_in_the_place_of_the_marker() {
+    // the break: in `group_on_marker_line` return None when `marks.trim().is_empty()`
+    let group = ["> [!group] [[T]]\n> - [[A]]\n> - [[B]]"];
+    for marker in ["- [ ] ", "* [ ] ", "+ [ ] "] {
+        let e = made(&format!("{marker}{{{{people:Who}}}}\n"), &group);
+        assert_eq!(e.text, "> [!group] [[T]]\n> - [ ] [[A]]\n> - [ ] [[B]]\n", "{marker}");
+    }
+    assert_eq!(made("- {{people:Who}}\n", &group).text, "> [!group] [[T]]\n> - [[A]]\n> - [[B]]\n", "no box, no boxes");
+    assert_eq!(made("- [ ] {{people:Who}}\n", &["[[Cy]]"]).text, "- [ ] [[Cy]]\n", "a person keeps the line");
+    assert_eq!(made("- [ ] {{people:Who}}\n", &["> [!group] [[T]]"]).text, "> [!group] [[T]]\n", "a group with no members");
+}
+
+// spec: PPL-080, TPL-106
+#[test]
+fn ppl_080_a_block_with_boxes_in_an_attendee_list_has_one_box_on_each_line() {
+    // the break: in `group_lines` write `{person}` without stripping its "[ ] "
+    let e = made("> [!attendees]\n> - [ ] {{people:Who}}\n", &["> [!group] [[T]]\n> - [ ] [[A]]"]);
+    assert_eq!(e.text, "> [!attendees]\n> > [!group] [[T]]\n> > - [ ] [[A]]\n");
+}

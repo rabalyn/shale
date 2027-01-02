@@ -1,0 +1,24 @@
+format = 1
+name = "KNX power supply"
+description = "Powers a KNX bus line."
+role = "other"
+picture = "power-supply"
+way = "support"
+keywords = ["bus"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "right"
+label = "KNX"
+cables = "several"

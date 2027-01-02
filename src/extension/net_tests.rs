@@ -141,7 +141,7 @@ fn call(host: &Host, method: &str, params: Value) -> Value {
 
 /// Like [`call`]; when the answer is a stream, the source then sends `talk` on it (see [`talk`]).
 fn call_and_talk(host: &Host, method: &str, params: Value, talk: &[&str]) -> Value {
-    host.request(methods::INVOKE, json!({"method": method, "params": params, "talk": talk})).wait(Duration::from_secs(60)).expect("an answer in time").expect("the invoke is answered")
+    host.request(methods::INVOKE, json!({"method": method, "params": params, "talk": talk})).wait(test_dir::HANG_GUARD).expect("an answer in time").expect("the invoke is answered")
 }
 
 fn error_of(answer: &Value) -> (i64, String) {
@@ -286,7 +286,7 @@ fn ext_062_without_a_connection_service_the_two_methods_get_an_error_value() {
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(30);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !done() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
@@ -355,12 +355,12 @@ fn sec_078_an_extension_may_have_only_8_streams_open_and_the_ninth_is_refused_wi
     let (out, answers) = channel::<Message>();
     for n in 1..=8 {
         net.handle(&request_of(n, methods::NET_CONNECT, params.clone()), &out);
-        let answer = answers.recv_timeout(Duration::from_secs(30)).unwrap();
+        let answer = answers.recv_timeout(test_dir::HANG_GUARD).unwrap();
         assert!(matches!(&answer, Message::Response(r) if r.outcome.is_ok()), "stream {n}: {answer:?}");
     }
     assert_eq!(net.open_streams(), 8);
     net.handle(&request_of(9, methods::NET_CONNECT, params), &out);
-    let Message::Response(r) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else { unreachable!() };
+    let Message::Response(r) = answers.recv_timeout(test_dir::HANG_GUARD).unwrap() else { unreachable!() };
     assert!(r.outcome.unwrap_err().message.contains("too many streams open (at most 8)"));
     assert_eq!(server.state().connections, 8, "the refused request opened nothing");
 }
@@ -441,17 +441,17 @@ fn ext_062_only_so_many_requests_are_answered_at_once_and_the_rest_get_an_error_
     }
     // the ninth finds eight in flight: refused without a thread
     net.spawn_answer(request_of(9, methods::NET_CONNECT, params.clone()), out.clone());
-    let Message::Response(first) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else { unreachable!() };
+    let Message::Response(first) = answers.recv_timeout(test_dir::HANG_GUARD).unwrap() else { unreachable!() };
     assert_eq!(first.id, Id::Number(9));
     assert!(first.outcome.unwrap_err().message.contains("too many requests"));
     // the eight go on when the gate opens, and then there is room again
     drop(release);
     for _ in 0..8 {
-        let Message::Response(r) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else { unreachable!() };
+        let Message::Response(r) = answers.recv_timeout(test_dir::HANG_GUARD).unwrap() else { unreachable!() };
         assert_eq!(r.outcome.unwrap_err().message, "released");
     }
     net.spawn_answer(request_of(10, methods::NET_CONNECT, params), out);
-    let Message::Response(r) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else { unreachable!() };
+    let Message::Response(r) = answers.recv_timeout(test_dir::HANG_GUARD).unwrap() else { unreachable!() };
     assert_eq!(r.outcome.unwrap_err().message, "released");
 }
 
@@ -467,7 +467,7 @@ fn open_stream(server: &FakeSmtp) -> (Arc<NetService>, std::sync::mpsc::Receiver
 }
 
 fn next_message(answers: &std::sync::mpsc::Receiver<Message>) -> Message {
-    answers.recv_timeout(Duration::from_secs(30)).unwrap()
+    answers.recv_timeout(test_dir::HANG_GUARD).unwrap()
 }
 
 // spec: EXT-061, EXT-062
@@ -687,6 +687,25 @@ fn ext_110_without_the_feature_a_big_answer_is_the_old_error_and_http_read_is_no
     assert_eq!((net.large_kept(), spool.size()), (0, 0));
 }
 
+// spec: EXT-110, FRG-280
+#[test]
+fn ext_110_a_read_of_the_last_byte_alone_drops_the_answer_and_its_file() {
+    // the break: in `net::NetService::read` take out `spool.remove(&blob)`
+    if !has_curl() {
+        return;
+    }
+    let body = pattern(700_000);
+    let (base, server) = mock_http(1, move |_, _, _, _| (200, body.clone()));
+    let (net, spool, _dir) = reading_service("last", &base, 1 << 30);
+    let host = host_reading(Arc::clone(&net));
+    let handle = large_of(&call(&host, methods::HTTP_REQUEST, get(&base, "/big"))).0;
+    assert_eq!((net.large_kept(), spool.size()), (1, 700_000));
+    let answer = call(&host, methods::HTTP_READ, json!({"handle": handle, "offset": 699_999}));
+    assert_eq!(answer["ok"]["eof"], true, "{answer}");
+    assert_eq!((net.large_kept(), spool.size()), (0, 0));
+    server.join().unwrap();
+}
+
 // spec: EXT-110, EXT-101
 #[test]
 fn ext_110_a_big_answer_is_refused_when_the_spool_is_full_and_dropped_after_the_time_limit() {
@@ -891,4 +910,47 @@ fn ext_442_an_add_on_whose_manifest_is_unknown_is_held_to_get_and_head_and_gets_
     }
     let answer = call(&host, methods::NET_CONNECT, json!({"account": "work", "host": "127.0.0.1", "port": closed.port, "kind": "tls"}));
     assert!(error_of(&answer).1.contains("only reads"), "{answer}");
+}
+
+// spec: EXT-594
+#[test]
+fn ext_594_the_broker_lets_a_write_out_only_while_the_permit_of_its_account_lives_and_once() {
+    let closed = crate::http_curl::tests::closed_port();
+    let base = format!("http://127.0.0.1:{}", closed.port);
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::None));
+    net.add_account("home", http_account(&base, Credentials::None));
+    let manifest =
+        serde_json::from_value(json!({"id": "pinboard", "version": "1", "protocol": {"min": "1.0", "max": "1.0"}, "read_only": true, "shared_lists": {"name": "Lists", "icon": "list", "write": [{"method": "PUT", "path": "/a"}]}})).unwrap();
+    net.limit_to_reads(Some(&manifest));
+    let host = host_with(Some(net.clone()));
+    let put = |account: &str| error_of(&call(&host, methods::HTTP_REQUEST, json!({"account": account, "method": "PUT", "url": format!("{base}/a")}))).1;
+    assert!(put("work").contains("only reads"), "before");
+    let permit = net.permit_write("work").unwrap();
+    assert!(net.permit_write("work").is_none(), "one at a time");
+    assert!(put("home").contains("only reads"), "another account");
+    // the server is closed: the request is refused by the network, not by the broker, and the permit is used all the same
+    if has_curl() {
+        assert!(!put("work").contains("only reads"));
+        assert!(put("work").contains("only reads"), "a second time");
+        assert!(permit.end(), "a used permit stays used when the request fails");
+    } else {
+        drop(permit);
+    }
+    assert!(put("work").contains("only reads"), "after");
+    let stopped = net.permit_write("work").unwrap();
+    net.end_link();
+    assert!(put("work").contains("only reads"), "after the helper stopped");
+    assert!(!stopped.end());
+}
+
+// spec: EXT-594
+#[test]
+fn ext_594_an_add_on_whose_manifest_is_unknown_or_names_no_form_gets_no_permit() {
+    let net = NetService::new();
+    net.limit_to_reads(None);
+    assert!(net.permit_write("work").is_none());
+    let manifest = serde_json::from_value(json!({"id": "netbox", "version": "1", "protocol": {"min": "1.0", "max": "1.0"}, "read_only": true})).unwrap();
+    net.limit_to_reads(Some(&manifest));
+    assert!(net.permit_write("work").is_none());
 }

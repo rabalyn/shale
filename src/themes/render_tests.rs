@@ -6,6 +6,7 @@
 
 use super::contrast_tests::themes;
 use super::mapping::contrast;
+use crate::clickable::ComboBoxPointer;
 use crate::theme::{self, Palette};
 use eframe::egui::{self, epaint::ClippedShape, epaint::Shape, Color32, Event, PointerButton, Pos2, RawInput, Rect, Vec2};
 
@@ -77,7 +78,7 @@ fn render(p: &Palette, scene: Scene) -> Vec<Drawn> {
         let mut out = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("A label in the panel");
-                let combo = egui::ComboBox::from_id_salt("pick").selected_text("Ablage").show_ui(ui, |ui| {
+                let combo = egui::ComboBox::from_id_salt("pick").selected_text("Ablage").show_pointer(ui, |ui| {
                     for (n, name) in [(1, "Ablage"), (2, "Projekte"), (3, "Archiv")] {
                         let r = ui.selectable_value(&mut picked, n, name);
                         places.push((name, r.rect));

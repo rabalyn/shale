@@ -179,13 +179,17 @@ shale import dokuwiki wiki.tar.gz --folder "Old wiki"
   without attributes and the tags of a table (`<table>`, `<tr>`, `<td>`, `<th>`) with only `colspan` and `rowspan`, which stay. A link to a page that is not in the data is written as its words, not as a link.
   For a large wiki the message after the import names only the most frequent things and says how many more there are; the
   report note lists them.
+- One import takes at most **20,000 pages**, **1 GB** of page text and **20,000 media files**; a page over **2 MB** or a media file
+  over **100 MB** is not taken. Whenever a page, a media file or a link is left out, for one of these limits or because it cannot be
+  read or its name cannot be used, the message after the import says **NOT complete** with the number, and the report begins with the
+  section **This import is not complete**, which names each of them and why.
 - The source may be a stranger's file: a tar with a path that climbs out of its folder, a device file or a very big
   file is refused as a whole before the add-on is started and before anything is written ([[Command line]], limits as in the size
   limits above). The add-on runs in a sandbox that lets it read only that folder, and it has no network.
 - **Links are never followed.** Only `data/pages`, `data/media`, `data/meta` and four files of `conf/` (`local.php`, `interwiki.conf`,
   `plugins.local.php`, `plugins.required.php`) are looked at, so an export of the official DokuWiki Docker image works, although its
   `conf/license.php` and its plugins are links into the program. A link inside what is read is left out and named in the report note
-  under "About the source".
+  under "About the source"; a link among the pages or media files also makes the import **not complete**.
 
 # Word files
 

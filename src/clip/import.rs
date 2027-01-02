@@ -149,7 +149,10 @@ pub fn write_clip_limited(tree: &crate::git::TreeGuard, root: &Path, addons: &st
     let place = Place::new(root, addons, folder, now)?;
     let dir = place.notes_rel(root)?;
     let data = place.data_rel(root)?;
-    std::fs::create_dir_all(root.join(&dir)).map_err(|e| Cannot::Folder(e.to_string()))?;
+    for folder in [&dir, &data] {
+        crate::vault::write_path(root, &root.join(folder))?;
+    }
+    crate::fsutil::make_dirs_in(root, &root.join(&dir)).map_err(|e| Cannot::Folder(e.to_string()))?;
     let (prefix, title) = stem_parts(clip, now);
     // room for the number of a second note of the same name (" 99")
     let limit = limit.map(|l| l.saturating_sub(3));
@@ -239,7 +242,8 @@ pub fn reencoded(image: &super::Image) -> Option<Vec<u8>> {
 fn put_picture(tree: &crate::git::TreeGuard, root: &Path, own: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     tree.covers(root)?;
     let dir = own.parent().unwrap_or_else(|| Path::new(""));
-    std::fs::create_dir_all(root.join(dir))?;
+    crate::vault::write_path(root, &root.join(dir))?;
+    crate::fsutil::make_dirs_in(root, &root.join(dir))?;
     let stem = own.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     for n in 1..=99u32 {
         let rel = if n == 1 { own.to_path_buf() } else { dir.join(format!("{}-{n}.png", stem.get(..60).unwrap_or(&stem))) };

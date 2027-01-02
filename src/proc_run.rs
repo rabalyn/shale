@@ -221,7 +221,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(150));
             drop(open);
         });
-        let run = run(Command::new(&script), Duration::from_secs(20), None, |_| {}).unwrap();
+        let run = run(Command::new(&script), test_dir::HANG_GUARD, None, |_| {}).unwrap();
         closer.join().unwrap();
         assert!(run.success() && run.tail == ["started"], "{run:?}");
     }
@@ -234,7 +234,7 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "printf 'a\\000b'; echo oops >&2"]);
         let file = std::fs::File::create(dir.join("out.bin")).unwrap();
-        let run = run_to_file(cmd, file, Duration::from_secs(20), None).unwrap();
+        let run = run_to_file(cmd, file, test_dir::HANG_GUARD, None).unwrap();
         assert!(run.success() && run.tail == ["oops"], "{run:?}");
         assert_eq!(std::fs::read(dir.join("out.bin")).unwrap(), b"a\0b");
     }
@@ -254,7 +254,7 @@ mod tests {
         // a grandchild that would live for a minute; its process ID is the first line
         cmd.args(["-c", "sleep 60 & echo $!; wait"]);
         let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = run(cmd, Duration::from_secs(120), None, |line| {
+            let _ = run(cmd, test_dir::HANG_GUARD, None, |line| {
                 seen.set(line.parse().unwrap());
                 panic!("the callback fails");
             });
@@ -262,7 +262,7 @@ mod tests {
         assert!(left.is_err());
         let pid = seen.get();
         assert!(pid > 1, "the grandchild said its process ID");
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + test_dir::HANG_GUARD;
         while alive(pid) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -277,14 +277,14 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "sleep 60 & echo $!; wait"]);
-        let run = run(cmd, Duration::from_secs(120), Some(&cancel), |line| {
+        let run = run(cmd, test_dir::HANG_GUARD, Some(&cancel), |line| {
             pid.store(line.parse().unwrap(), Ordering::SeqCst);
             cancel.store(true, Ordering::SeqCst);
         })
         .unwrap();
         assert!(matches!(run.ending, Ending::Cancelled), "{run:?}");
         let pid = pid.load(Ordering::SeqCst);
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + test_dir::HANG_GUARD;
         while alive(pid) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }

@@ -5,15 +5,33 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECK="$HERE/check-property-rules.sh"
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" "$STUB"' EXIT
 FAILED=0
 N=0
+# a stand-in git, first in PATH: it fails only for the calls that match BREAK_GIT, a shell pattern over " <args> "
+REAL_GIT=$(command -v git)
+STUB=$(mktemp -d)
+printf '#!/bin/sh\ncase " $* " in ${BREAK_GIT:-}) echo "fatal: broken for the test" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$STUB/git"
+chmod +x "$STUB/git"
+# broken <name> <pattern> <call named in the message> <base> <head>: the check stops with exit 2
+broken() {
+  N=$((N + 1))
+  OUT=$(PATH="$STUB:$PATH" BREAK_GIT="$2" sh "$CHECK" "$4" "$5" 2>&1)
+  CODE=$?
+  if [ "$CODE" = 2 ] && printf '%s' "$OUT" | grep -Fq -- "git $3 failed" && printf '%s' "$OUT" | grep -Fq "broken for the test"; then
+    echo "ok $N - $1"
+  else
+    echo "not ok $N - $1 (exit $CODE): $OUT"
+    FAILED=1
+  fi
+}
 
 cd "$TMP" || exit 1
 git init -q -b main .
 git config user.email t@example.com
 git config user.name test
 git config commit.gpgsign false
+git config core.quotepath true
 mkdir -p src docs/spec
 
 cat > docs/spec/vault.md <<'SPEC'
@@ -47,6 +65,16 @@ fn marked() {
 #[test]
 fn vault_018_example() {
     assert_eq!(1 + 1, 2);
+}
+RS
+cat > 'src/prüf.rs' <<'RS'
+use proptest::prelude::*;
+
+proptest! {
+    #[test]
+    fn vault_019_outside_ascii(x in 0u8..10) {
+        prop_assert!(x < 13);
+    }
 }
 RS
 cat > src/other.rs <<'RS'
@@ -117,6 +145,38 @@ if sh "$CHECK" "$BASE" HEAD >/dev/null 2>&1; then echo "ok $N - a changed test i
 try "a changed // spec: marked property fails" fail "property marked (src/p.rs) of VAULT-019" "Weaken" 's/x < 4)/x < 40)/'
 try "removing the // spec: marker fails" fail "VAULT-019" "Unmark" '/^\/\/ spec: VAULT-019$/d'
 try "a marked property with its spec row changed passes" pass "Property check passed (1" "Weaken" 's/x < 4)/x < 40)/' 's/Other rule/Other rule, changed/'
+
+# the break: take `-c core.quotepath=off` off the `diff --name-only` call
+git reset -q --hard "$BASE"
+sed 's/x < 13/x < 14/' 'src/prüf.rs' > "$STUB/new.rs" && cp "$STUB/new.rs" 'src/prüf.rs'
+git commit -q -a -m "Weaken"
+N=$((N + 1))
+OUT=$(sh "$CHECK" "$BASE" HEAD 2>&1); CODE=$?
+if [ "$CODE" = 1 ] && printf '%s' "$OUT" | grep -Fq 'property vault_019_outside_ascii (src/prüf.rs) of VAULT-019'; then
+  echo "ok $N - DEV-043 a changed property in a file with a name outside ASCII is found"
+else
+  echo "not ok $N - DEV-043 name outside ASCII (exit $CODE): $OUT"; FAILED=1
+fi
+
+# a git call that fails stops the check: the same change is a finding with nothing broken
+try "DEV-043 the stand-in git's range is a finding" fail "VAULT-018" "Weaken" 's/prop_assert!(x < 10)/prop_assert!(x < 100)/'
+N=$((N + 1))
+PATH="$STUB:$PATH" BREAK_GIT="" sh "$CHECK" "$BASE" HEAD >/dev/null 2>&1; CODE=$?
+if [ "$CODE" = 1 ]; then echo "ok $N - DEV-043 the stand-in git passes through"; else echo "not ok $N - stand-in git exit $CODE"; FAILED=1; fi
+# the break: take `|| stop "diff --name-only"` off
+broken "DEV-043 a failing git diff --name-only stops the check" '* diff --name-only *' "diff --name-only" "$BASE" HEAD
+# the break: take `|| stop show` off (or put `|| continue` back)
+broken "DEV-043 a failing git show stops the check" '* show *' show "$BASE" HEAD
+# the break: pipe `git diff -U0` into sed again
+broken "DEV-043 a failing git diff -U0 stops the check" '* diff -U0 *' "diff -U0" "$BASE" HEAD
+# the break: take `[ $? -le 1 ] || return 2` out of row(), or `|| stop grep` off its two calls
+broken "DEV-043 a failing git grep of the base stops the check" "* grep * $BASE -- *" grep "$BASE" HEAD
+broken "DEV-043 a failing git grep of the head stops the check" '* grep * HEAD -- *' grep "$BASE" HEAD
+# the break: take `|| stop log` off
+try "DEV-043 a range with a rule-unchanged line passes" pass "Property check passed (1" "Faster
+
+rule-unchanged: VAULT-018 only a faster generator" 's/0u8..10) {/0u8..9) {/'
+broken "DEV-043 a failing git log stops the check" '* log *' log "$BASE" HEAD
 
 # an unknown base is an error, not a pass
 N=$((N + 1))

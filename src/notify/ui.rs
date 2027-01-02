@@ -2,15 +2,14 @@
 //! status bar with the popup of the recent list (NOTIF-025 to NOTIF-028), opening an item
 //! (NOTIF-041, NOTIF-042) and the three shortcuts (NOTIF-051 to NOTIF-054).
 
-use super::{Notification, Target};
+use super::Target;
 use crate::app::{Action, ShaleApp, View};
-use crate::fonts::BoldText;
 use crate::keys::Action as KeyAction;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::path::PathBuf;
 
-/// The width of a banner card and of the popup, in points.
+/// The width of a banner card, in points.
 const CARD_WIDTH: f32 = 320.0;
 
 impl ShaleApp {
@@ -107,7 +106,7 @@ impl ShaleApp {
             }
             Some(KeyAction::NotifyDismissAll) => self.notify.dismiss_all(),
             Some(KeyAction::NotifyDnd) => self.notify_toggle_dnd(),
-            _ => {}
+            _ => self.notify_list_key(action),
         }
     }
 
@@ -140,13 +139,13 @@ impl ShaleApp {
                         ui.set_width(CARD_WIDTH - 24.0);
                         let mut dismissed = false;
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(n.source.label()).size(11.0).color(theme::palette().muted));
+                            ui.label(egui::RichText::new(n.source.label()).small().color(theme::palette().muted));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 dismissed = crate::clickable::pointer(ui.small_button("×")).on_hover_text("Dismiss").clicked();
                             });
                         });
                         let line = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(n.headline()).color(theme::palette().text)).wrap());
-                        ui.label(egui::RichText::new(n.place.label()).size(11.0).color(theme::palette().muted));
+                        ui.label(egui::RichText::new(n.place.label()).small().color(theme::palette().muted));
                         (line, dismissed)
                     },
                 )
@@ -182,9 +181,10 @@ impl ShaleApp {
         let held = self.held_count();
         let colour = if unread > 0 || held > 0 { theme::palette().accent } else { theme::palette().muted };
         let text = if unread > 0 { unread.to_string() } else { String::new() };
-        let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), colour);
+        let galley = ui.painter().layout_no_wrap(text, theme::mark_font(), colour);
         let size = Vec2::new(16.0 + if galley.size().x > 0.0 { 4.0 + galley.size().x } else { 0.0 }, 18.0);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        crate::clickable::focus_ring(ui, &resp);
         let bell_rect = Rect::from_min_size(rect.min, Vec2::splat(16.0)).translate(Vec2::new(0.0, 1.0));
         paint_bell(ui, bell_rect, colour);
         let dnd = self.notify.dnd_on();
@@ -201,85 +201,13 @@ impl ShaleApp {
         if dnd {
             tip.push_str(" (do not disturb)");
         }
+        if let Some(key) = self.keymap.bindings(KeyAction::NotifyList).first() {
+            tip.push_str(&format!(" ({})", key.to_text()));
+        }
         let resp = crate::clickable::button_like(ui, resp).on_hover_text(tip);
         self.notify.bell = Some(rect);
         if resp.clicked() {
             self.notify.popup_open = !self.notify.popup_open;
-        }
-    }
-
-    /// The popup of the recent list (NOTIF-026 to NOTIF-028).
-    pub(crate) fn paint_notify_popup(&mut self, ctx: &egui::Context) {
-        if !self.notify.popup_open {
-            return;
-        }
-        let entries: Vec<Notification> = self.notify.entries().cloned().collect();
-        let (mut open, mut read_all, mut clear) = (None, false, false);
-        let mut followed = None;
-        let mut dnd = self.cfg.notifications.dnd.manual;
-        let dnd_before = dnd;
-        let scheduled = self.notify.dnd_on() && !dnd;
-        let area = egui::Area::new(egui::Id::unique("notify-popup")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, Vec2::new(-12.0, -30.0)).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_width(CARD_WIDTH + 40.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Notifications").strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        clear = crate::clickable::pointer(ui.small_button("Clear")).clicked();
-                        read_all = crate::clickable::pointer(ui.small_button("Mark all read")).clicked();
-                    });
-                });
-                crate::clickable::pointer(ui.checkbox(&mut dnd, "Do not disturb")).on_hover_text("Notifications are listed, with no banner and no sound (Settings → Notifications sets times)");
-                if scheduled {
-                    theme::hint(ui, "On now: the do-not-disturb time of Settings → Notifications.");
-                }
-                ui.separator();
-                let held = self.held_section(ui);
-                if entries.is_empty() {
-                    theme::hint(ui, "Nothing yet.");
-                }
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    for n in &entries {
-                        let mut headline = egui::RichText::new(n.headline()).color(if n.read { theme::palette().muted } else { theme::palette().text });
-                        if !n.read {
-                            headline = headline.bold();
-                        }
-                        let inner = ui.scope(|ui| {
-                            ui.label(headline);
-                            ui.label(egui::RichText::new(format!("{} · {} · {}", n.source.label(), n.place.label(), when(n.time))).size(11.0).color(theme::palette().muted));
-                        });
-                        let resp = ui.interact(inner.response.rect, egui::Id::unique(("notify-row", n.id)), Sense::click());
-                        if crate::clickable::button_like(ui, resp).clicked() {
-                            open = Some(n.id);
-                        }
-                        ui.add_space(4.0);
-                    }
-                });
-                ui.separator();
-                followed = self.messages_section(ui).or(held);
-            });
-        });
-        if dnd != dnd_before {
-            self.notify_toggle_dnd();
-        }
-        if read_all {
-            self.notify.mark_all_read();
-        }
-        if clear {
-            self.notify.clear();
-        }
-        if let Some(id) = open {
-            self.notify_open(id);
-        }
-        if let Some(followed) = followed {
-            self.notify.popup_open = false;
-            let new_tab = ctx.input(|i| i.modifiers.command);
-            self.follow_message(followed, new_tab);
-        }
-        // a click anywhere else, or Escape, closes it
-        let outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !self.notify.bell.is_some_and(|b| b.contains(p)));
-        if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.notify.popup_open = false;
         }
     }
 }

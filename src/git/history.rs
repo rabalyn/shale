@@ -440,7 +440,7 @@ fn write_id(tree: &TreeGuard, vault: &Path, id: &str) -> Result<(), String> {
     // `.shale` as a link would send the write out of the vault (SEC-047)
     let p = crate::vault::write_path(vault, &vault.join(ID_FILE)).map_err(|e| format!("could not write {}: {e}", vault.join(ID_FILE).display()))?;
     if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("could not make {}: {e}", d.display()))?;
+        crate::fsutil::make_dirs_in(vault, d).map_err(|e| format!("could not make {}: {e}", d.display()))?;
     }
     crate::fsutil::write_atomic_in(vault, &p, format!("{id}\n").as_bytes()).map_err(|e| format!("could not write {}: {e}", p.display()))
 }
@@ -578,7 +578,8 @@ fn text_wanted(repo: &Repo, p: &Path, abs: &Path, reason: Reason) -> Result<bool
     Ok(known.ok && !known.stdout.is_empty())
 }
 
-fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
+/// `away`: the drives inside the vault that are not there (SYNC-264): nothing below them is taken, so their files are not deleted ones.
+fn plan(repo: &Repo, req: &Request, away: &[PathBuf]) -> Result<Plan, String> {
     let mut plan = Plan { literal: vec![], globs: vec![] };
     if req.reason == Reason::Initial {
         plan.globs.extend(kind_globs(Path::new("")));
@@ -587,6 +588,9 @@ fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
     let mut seen = HashSet::new();
     for p in &req.paths {
         if !seen.insert(p.clone()) || p.as_os_str().is_empty() || p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            continue;
+        }
+        if away.iter().any(|a| p.starts_with(a)) {
             continue;
         }
         let abs = repo.vault.join(p);
@@ -598,7 +602,7 @@ fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
             if tracked(p) && text_wanted(repo, p, &abs, req.reason)? {
                 plan.literal.push(names::literal(p));
             }
-        } else if !skipped(p) && !p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        } else if !skipped(p) && !p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !away.iter().any(|a| a.starts_with(p)) {
             // gone: only what the repository knows can change (a deletion or the old side of a move)
             let known = repo.run(&osv!["--literal-pathspecs", "ls-files", "-z", "--", names::arg(p)])?;
             let listed: Vec<&[u8]> = known.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()).collect();
@@ -654,6 +658,10 @@ pub fn snapshot(repo: &Repo, opts: &Options, req: &Request, tree: &TreeLock, wai
 /// note to the trash).
 pub fn snapshot_held(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
     let _flow = tracing::info_span!("flow.history_snapshot", peer = "git").entered();
+    // SYNC-265: before anything is made or read: the files of a vault that is not there are not deleted ones
+    if let Err(e) = crate::vault::place::check(&repo.vault) {
+        return Ok(Outcome::Busy(e.to_string()));
+    }
     let made = ensure(repo)?;
     if repo.git_dir.is_none() {
         // SYNC-200: a pull that did not finish is put right here too: with sync off no sync does it, and the history would stop without a word
@@ -677,7 +685,16 @@ pub fn snapshot_held(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Reques
             return Ok(Outcome::Busy(why));
         }
     }
-    commit(tree, repo, opts, req)
+    let done = commit(tree, repo, opts, req)?;
+    // SYNC-264: a vault that never syncs has the rule of its drives too. Only after a step that committed, or once when there is no note yet: the tracked files are
+    // listed for it. A note that cannot be written takes nothing from the step
+    let ended = matches!(done, Outcome::Committed(_)) || (matches!(done, Outcome::Unchanged) && !super::drives::noted(&repo.vault));
+    if ended {
+        if let Err(e) = super::drives::note_listed(&repo.vault, || Ok(repo.ok(&osv!["ls-files", "-z"])?.stdout)) {
+            tracing::warn!("{e}");
+        }
+    }
+    Ok(done)
 }
 
 fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
@@ -687,9 +704,14 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
             return Ok(Outcome::Busy(e));
         }
     }
-    let mut plan = plan(repo, req)?;
+    let away = match super::drives::away(&repo.vault) {
+        Ok(away) => away,
+        Err(e) => return Ok(Outcome::Busy(e)),
+    };
+    let mut plan = plan(repo, req, &away)?;
     // the holding window (CHAT-443): young chat notes and their files are not committed yet
-    let held = opts.holding.as_ref().map(|h| super::holding::held(&repo.vault, h)).unwrap_or_default();
+    let mut held = opts.holding.as_ref().map(|h| super::holding::held(&repo.vault, h)).unwrap_or_default();
+    held.extend(away.iter().cloned());
     if !held.is_empty() {
         let held_specs: Vec<OsString> = held.iter().map(|p| super::literal_exclude(p)).collect();
         plan.literal.retain(|s| !held.iter().any(|p| *s == names::literal(p)));
@@ -714,6 +736,9 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
     }
     if let Some(early) = add(repo, &plan)? {
         return Ok(early);
+    }
+    if let Some(why) = went_away(repo, &specs, &away)? {
+        return Ok(Outcome::Busy(why));
     }
     let mut d = osv!["diff", "--cached", "--name-only", "--no-renames", "-z", "--"].to_vec();
     d.extend(specs);
@@ -747,6 +772,23 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
     }
     let head = repo.ok(&osv!["rev-parse", "HEAD"])?.text();
     Ok(Outcome::Committed(head))
+}
+
+/// The look right after `git add` and before the commit (SYNC-265): did the vault, or a drive inside it that was there when the snapshot was planned (`away` were not),
+/// go meanwhile? Git staged its files as deleted then: `specs` are taken back out of the index, and the reason is returned.
+fn went_away(repo: &Repo, specs: &[OsString], away: &[PathBuf]) -> Result<Option<String>, String> {
+    let why = match crate::vault::place::check(&repo.vault) {
+        Err(e) => e.to_string(),
+        Ok(()) => {
+            let went: Vec<PathBuf> = super::drives::away(&repo.vault)?.into_iter().filter(|d| !away.contains(d)).collect();
+            let Some(why) = super::drives::refusal(&repo.vault, &went) else { return Ok(None) };
+            why
+        }
+    };
+    let mut reset = osv!["reset", "--quiet", "--"].to_vec();
+    reset.extend(specs.iter().cloned());
+    repo.ok(&reset).map_err(|e| format!("{why}. What was prepared for the history could not be taken back: {e}"))?;
+    Ok(Some(why))
 }
 
 /// `git add -A` of the plan; the outcome when the snapshot ends here.

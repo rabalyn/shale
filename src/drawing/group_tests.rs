@@ -1,6 +1,7 @@
 //! Groups (DRAW-024) and fills of concave outlines (DRAW-026) in the drawing editor.
 
 use super::*;
+use crate::draw_editor::Document;
 
 /// Three boxes side by side, "a", "b" and "c".
 fn three_boxes() -> DrawingDoc {
@@ -16,7 +17,7 @@ fn three_boxes() -> DrawingDoc {
 }
 
 fn picked(d: &DrawingDoc) -> Vec<&str> {
-    let mut ids: Vec<&str> = d.selection.iter().map(String::as_str).collect();
+    let mut ids: Vec<&str> = d.ed.selection.iter().map(String::as_str).collect();
     ids.sort_unstable();
     ids
 }
@@ -27,7 +28,7 @@ fn groups_of<'a>(d: &'a DrawingDoc, id: &str) -> Vec<&'a str> {
 }
 
 fn group(d: &mut DrawingDoc, ids: &[&str]) {
-    d.selection = ids.iter().map(|s| s.to_string()).collect();
+    d.ed.selection = ids.iter().map(|s| s.to_string()).collect();
     d.group_selection();
 }
 
@@ -38,7 +39,7 @@ fn draw_024_a_click_on_one_takes_the_group_and_a_double_click_goes_inside() {
     group(&mut d, &["a", "b", "c"]);
     assert_eq!(groups_of(&d, "a").len(), 2);
     assert_eq!(groups_of(&d, "c"), groups_of(&d, "a")[1..]);
-    d.selection.clear();
+    d.ed.selection.clear();
     d.pick("a", false);
     assert_eq!(picked(&d), ["a", "b", "c"]);
     assert!(d.enter_group("a"));
@@ -50,7 +51,7 @@ fn draw_024_a_click_on_one_takes_the_group_and_a_double_click_goes_inside() {
     d.pick("c", false);
     assert_eq!(picked(&d), ["a", "b", "c"]);
     d.pick("c", true);
-    assert!(d.selection.is_empty(), "Shift takes the whole group away again");
+    assert!(d.ed.selection.is_empty(), "Shift takes the whole group away again");
 }
 
 #[test]
@@ -73,13 +74,13 @@ fn draw_024_ungroup_takes_the_outer_group_first_and_each_step_can_be_undone() {
 fn draw_024_a_copy_has_groups_of_its_own_and_labels_are_grouped_with_their_shapes() {
     let mut d = three_boxes();
     d.edit_label("a");
-    let label = d.editing_text.take().expect("a label");
+    let label = d.ed.editing_text.take().expect("a label");
     d.scene.elements.iter_mut().find(|e| e.id == label).expect("the label").text = Some("A".into());
     group(&mut d, &["a", "b"]);
     assert_eq!(groups_of(&d, &label), groups_of(&d, "a"));
     d.duplicate_selection();
-    assert_eq!(d.selection.len(), 2);
-    let copies = d.selection.clone();
+    assert_eq!(d.ed.selection.len(), 2);
+    let copies = d.ed.selection.clone();
     let new = groups_of(&d, &copies[0]).to_vec();
     assert_eq!(new, groups_of(&d, &copies[1]));
     assert_ne!(new, groups_of(&d, "a"));
@@ -92,11 +93,11 @@ fn draw_024_the_eraser_and_delete_take_the_whole_group() {
     let mut d = three_boxes();
     group(&mut d, &["a", "b"]);
     d.snapshot();
-    d.erase_at(Pos2::new(0.0, 30.0), 3.0);
+    d.erase(Pos2::new(0.0, 30.0), 3.0);
     let left: Vec<&str> = d.scene.live().map(|e| e.id.as_str()).collect();
     assert_eq!(left, ["c"]);
     d.undo();
-    d.selection.clear();
+    d.ed.selection.clear();
     d.pick("b", false);
     d.delete_selection();
     assert_eq!(d.scene.live().count(), 1);
@@ -142,7 +143,7 @@ fn draw_026_a_solid_fill_leaves_the_notch_of_a_concave_outline_empty() {
     let ctx = egui::Context::default();
     let view = View { origin: Pos2::ZERO, offset: Vec2::ZERO, zoom: 1.0 };
     let mut shapes = Vec::new();
-    let mut out = ctx.run_ui(Default::default(), |ui| paint_element(ui.painter(), &scene.elements[0], &view, false, &Default::default(), &mut shapes));
+    let mut out = ctx.run_ui(Default::default(), |ui| paint_element(ui.painter(), &scene.elements[0], &view, false, &Default::default(), None, &mut shapes));
     out.textures_delta.clear();
     let triangles = filled(&shapes);
     let covered = |p: Pos2| triangles.iter().any(|t| inside(p, *t));

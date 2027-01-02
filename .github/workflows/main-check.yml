@@ -1,11 +1,12 @@
-# GitHub tests macOS and Windows here (ADR-0025, BUILD-039, BUILD-081, amends ADR-0017). Two ways in:
+# GitHub tests Linux (x86_64 and arm64), macOS and Windows here (ADR-0025, ADR-0094, BUILD-039, BUILD-081, amends ADR-0017). Two ways in:
 # - a push of `main`: `main` reaches GitHub only from Forgejo's `mirror` job after a green check tag or release
 #   (BUILD-016), so this runs once per check tag, never per landing;
 # - by hand, on the trial branch `trial/batch-0.9.0` (the daily test run of the working state, #1597) or on any ref.
 # Reasons:
-# 1. A macOS- or Windows-only failure shows at the check tag, before a release is made (#453);
-#    scripts/make-release.sh refuses while the latest run of `main` here is red (FORGE-020; a run on the trial
-#    branch does not count there).
+# 1. A failure on any system shows at the check tag, before a release is made (#453, ADR-0094);
+#    scripts/make-release.sh refuses while the Linux x86_64 test jobs of the latest run of `main` here are red
+#    (FORGE-020, ADR-0095: a red macOS, Windows or arm64 job only gets a note; a run on the trial branch does not
+#    count there).
 # 2. The compiled dependencies are kept between runs (Rust cache). `main` saves for every ref; a run by hand on the
 #    trial branch saves into the trial branch's own scope. The release build (build.yml) restores no cache
 #    (FORGE-026): what is saved here must not become part of a release.
@@ -59,44 +60,31 @@ jobs:
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
-  # Linux is built only to warm its cache: Forgejo ran the tests on this commit (BUILD-012). The
-  # same commands as build.yml (`cargo build --release --locked`), plus the test binaries, which
-  # the tests of a later run reuse.
+  # Linux on both processors (ADR-0094): since the Forgejo CI builds nothing for a tag, these and the two below are the
+  # clean second run of what was tested on the owner's computer
   linux:
     needs: gate
-    # only `main` saves this cache for other refs, and nothing else needs it
-    if: needs.gate.outputs.skip != 'true' && github.ref == 'refs/heads/main'
+    if: needs.gate.outputs.skip != 'true'
     permissions:
       contents: read
-    env:
-      RUSTFLAGS: -D warnings
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: ubuntu-24.04
+      shards: '[1, 2, 3]'
+      total: 3
+      cache: true
 
-      - name: Libraries for the window (Wayland, X11, OpenGL)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev \
-            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev curl git-lfs ffmpeg
-
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: Build
-        run: cargo build --release --locked
-
-      - name: Build the tests (not run, Forgejo ran them)
-        run: cargo test --release --locked --no-run
+  linux-arm64:
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: ubuntu-24.04-arm
+      shards: '[1, 2, 3]'
+      total: 3
+      cache: true
 
   macos:
     needs: gate

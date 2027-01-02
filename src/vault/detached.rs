@@ -43,6 +43,7 @@ impl Vault {
             failed_rewrites: _,
             claims: _,
             unplaced: _,
+            outside,
             prop_types,
             libraries,
             source_folders,
@@ -91,6 +92,8 @@ impl Vault {
             failed_rewrites: Vec::new(),
             claims: None,
             unplaced: Default::default(),
+            // the same marks, not a copy of them: one made while the job runs is not lost (DATA-047)
+            outside: outside.clone(),
             prop_types: prop_types.clone(),
             libraries: libraries.clone(),
             source_folders: source_folders.clone(),
@@ -114,6 +117,7 @@ impl Vault {
         debug_assert_eq!(self.uid, done.uid);
         done.claims = None;
         done.unplaced.clone_from(&self.unplaced);
+        done.outside.clone_from(&self.outside);
         done.libraries.clone_from(&self.libraries);
         done.source_folders.clone_from(&self.source_folders);
         done.diagram_suffixes.clone_from(&self.diagram_suffixes);

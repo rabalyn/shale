@@ -161,7 +161,7 @@ fn dms_065_the_chosen_row_of_a_long_list_of_documents_stays_in_sight_with_every_
         let mut fx = Fx::new(&format!("rows-dms-{n}"), look);
         fx.ed.assist.dms.set_server("https://paperless.example", "d", backend);
         fx.frame(vec![Event::Text("[[d doc".into())]);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while fx.ed.assist.dms.rows.is_empty() {
             assert!(std::time::Instant::now() < end, "no rows came");
             fx.frame(vec![]);

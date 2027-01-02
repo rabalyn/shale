@@ -34,14 +34,14 @@ fn world(name: &str, bytes: &[u8]) -> W {
     let tag = format!("diagram-real-{name}");
     let root = TestDir::new(&format!("{tag}-run"));
     let launch_root = root.join("launch");
-    let launch: MakeLauncher = Arc::new(move |id, _, caps, read, write| {
-        let _kept = &root;
-        system_launchers(&launch_root).sink_launcher(id, helper.clone(), caps, read, write)
-    });
+    let launch: MakeLauncher = Arc::new(move |id, _, caps, read, write| system_launchers(&launch_root).sink_launcher(id, helper.clone(), caps, read, write));
     let vault = TestDir::new(&format!("{tag}-vault"));
     crate::fsutil::write_atomic(&vault.join("Plan.drawio"), bytes).unwrap();
     let formats = &MANIFEST[MANIFEST.find("[[file_formats]]").expect("the format")..];
-    window_with(&tag, vault, None, true, ("drawio", "name = \"draw.io\"", &format!("\n{formats}")), launch)
+    let mut w = window_with(&tag, vault, None, true, ("drawio", "name = \"draw.io\"", &format!("\n{formats}")), launch);
+    // the helper's folders go when its worker is over
+    (w.ended.wait, w.ended.then) = (true, Some(root));
+    w
 }
 
 fn corner(w: &W, id: &str) -> Option<[f64; 2]> {

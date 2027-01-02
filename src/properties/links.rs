@@ -3,6 +3,7 @@
 //! as a link. Pure: no egui; `properties_ui::links` draws the segments.
 
 use crate::{lists, markdown};
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// The most bytes of a value that are read for links; what follows is plain text. Front matter comes
@@ -65,6 +66,40 @@ pub fn segments(value: &str) -> Vec<Segment> {
     out
 }
 
+/// A web or mail address a note links to (LINK-095).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalLink {
+    /// what is shown: the label of the link, or the address itself
+    pub label: String,
+    pub url: String,
+}
+
+/// The `http`, `https` and `mailto` addresses the note `text` links to, each once, in the order it first stands: those of the properties at the top as
+/// their card links them ([`segments`]), then those of the body as the editor finds them ([`lists::find_web_links`]). Code and comments are left out,
+/// and so is a picture (`![…](…)`).
+pub fn external_links(text: &str) -> Vec<ExternalLink> {
+    let top = markdown::front_matter_lines(text);
+    let body_at: usize = text.split_inclusive('\n').take(top).map(str::len).sum();
+    let mut found = Vec::new();
+    for line in text[..body_at].lines() {
+        found.extend(segments(line).into_iter().filter_map(|s| match s {
+            Segment::Url { label, url } => Some(ExternalLink { label, url }),
+            _ => None,
+        }));
+    }
+    let masked = markdown::comments::mask(text);
+    let body = &masked[body_at..];
+    let listed = lists::find_web_links(body).into_iter().filter(|w| !body[w.range.clone()].starts_with('!') && (is_http(&w.url) || is_mail(&w.url)));
+    found.extend(listed.map(|w| ExternalLink { label: w.label, url: w.url }));
+    let mut seen = HashSet::new();
+    found.retain(|l| seen.insert(l.url.clone()));
+    found
+}
+
+fn is_mail(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with("mailto:")
+}
+
 fn is_http(url: &str) -> bool {
     let l = url.trim().to_ascii_lowercase();
     l.starts_with("http://") || l.starts_with("https://")
@@ -82,6 +117,24 @@ mod tests {
     }
     fn url(label: &str, url: &str) -> Segment {
         Segment::Url { label: label.into(), url: url.into() }
+    }
+
+    // spec: LINK-095
+    #[test]
+    fn link_095_the_addresses_of_a_note_are_listed_once_each_in_the_order_they_stand() {
+        let note = "---\nsite: https://top.example\n---\n[Anna](https://a.example) then <mailto:ben@example.org>\nhttps://bare.example and [again](https://a.example) https://top.example\n![pic](https://pic.example/p.png) [note](Other.md) [[Wiki]]\n";
+        let got: Vec<(String, String)> = external_links(note).into_iter().map(|l| (l.label, l.url)).collect();
+        // the break: leave out the `retain` (an address comes twice), the loop over the top lines, or the `starts_with('!')` filter
+        let pairs = [("https://top.example", "https://top.example"), ("Anna", "https://a.example"), ("mailto:ben@example.org", "mailto:ben@example.org"), ("https://bare.example", "https://bare.example")];
+        assert_eq!(got, pairs.map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+
+    // spec: LINK-095
+    #[test]
+    fn link_095_addresses_in_code_and_comments_are_not_listed() {
+        let note = "`https://inline.example`\n\n```\nhttps://fenced.example\n```\n%% https://comment.example %%\n<!-- https://html.example -->\nhttps://kept.example\n";
+        // the break: give `find_web_links` the body without `comments::mask`
+        assert_eq!(external_links(note).iter().map(|l| l.url.as_str()).collect::<Vec<_>>(), ["https://kept.example"]);
     }
 
     // spec: EDIT-476

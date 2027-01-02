@@ -224,7 +224,7 @@ fn ext_171_a_command_of_the_real_add_on_that_fails_is_told_to_its_account_and_th
     run.link.allow_account("matrix-gone");
     // (opening a room is answered at once, and the add-on then finds that there is no chat of such an account)
     let asked = json!({"account": "matrix-gone", "timeline": {"room": "!r:x"}});
-    run.link.request(CHAT_OPEN, asked).wait(Duration::from_secs(120)).expect("an answer").expect("the command is taken");
+    run.link.request(CHAT_OPEN, asked).wait(test_dir::HANG_GUARD).expect("an answer").expect("the command is taken");
     let mut told = None;
     wait_for("the failure to arrive", || {
         told = run.host.drain().into_iter().find_map(|i| match i {

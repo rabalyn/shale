@@ -7,6 +7,8 @@
 //! (opening it for the cursor, closing it when the cursor moves, carrying out an [`Outcome`]) is
 //! `app/link_preview.rs`.
 
+mod place;
+
 use crate::editor::EditorAction;
 use crate::http_curl;
 use crate::link_card;
@@ -91,6 +93,8 @@ const MAX_TEXT_CHARS: usize = 2_500;
 const MAX_PARAGRAPHS: usize = 8;
 /// Points a `j` / `k` scrolls.
 const LINE: f32 = 48.0;
+/// how far one press moves an edge of the frame, or the frame
+const STEP: f32 = 20.0;
 
 // ---------------------------------------------------------------------------------------------
 // The link under the cursor
@@ -508,6 +512,8 @@ pub enum Content {
         text: String,
         /// the numbers of its headings by line of `text` (LINK-014); none when numbering is off
         numbers: std::collections::HashMap<usize, String>,
+        /// the note `text` was taken from: a place of `text` is found in the note with it (EDIT-507)
+        source: place::Source,
     },
     /// no such note (Enter creates it)
     Missing(String),
@@ -557,7 +563,7 @@ pub fn content_for(ctx: &egui::Context, target: &Target, vault: &Vault, note_tex
             let (start, shown) = from_heading(&text, heading.as_deref());
             // the numbers are those of the whole note, also when the preview starts at a heading; a note of a book has the book's (BOOK-025)
             let numbers = reader::Extras::numbers_with(&text, numbered, book_numbers(&rel).as_deref()).into_iter().filter_map(|(l, n)| l.checked_sub(start).map(|l| (l, n))).collect();
-            Content::Note { text: shown, numbers, rel }
+            Content::Note { text: shown, numbers, rel, source: place::Source { note: text, start } }
         }
         Some(FileKind::Drawing) => Content::File { rel, kind: "Drawing" },
         // a file that a usable format of an add-on claims is a diagram, also `a.x.svg` (EXT-388)
@@ -659,6 +665,10 @@ pub struct Open {
     pub pad: Vec2,
     /// how far dragging the left edge moved the frame sideways
     pub shift_x: f32,
+    /// how far Alt+↑ / ↓ moved the frame
+    pub shift_y: f32,
+    /// a key changed the size: it is kept like a dragged one
+    pub resized_by_key: bool,
     /// the frame is being dragged by an edge: it is as big as `size`, not as the content
     pub resizing: bool,
     /// the height of the content drawn last frame: the frame is as tall (at most `size`)
@@ -686,6 +696,8 @@ impl Open {
             size,
             pad: Vec2::splat(14.0),
             shift_x: 0.0,
+            shift_y: 0.0,
+            resized_by_key: false,
             resizing: false,
             height: 24.0,
             max_scroll: f32::MAX,
@@ -704,6 +716,24 @@ impl Open {
         self.size = new;
     }
 
+    /// Shift+arrows: the right or bottom edge moves; Alt+arrows: the whole frame does.
+    fn arrow_step(&mut self, key: Key, resizes: bool, screen: Vec2) {
+        let (x, y) = match key {
+            Key::ArrowLeft => (-1.0, 0.0),
+            Key::ArrowRight => (1.0, 0.0),
+            Key::ArrowUp => (0.0, -1.0),
+            _ => (0.0, 1.0),
+        };
+        let by = Vec2::new(x, y) * STEP;
+        if resizes {
+            self.resize(Grip { x: 1, y: 1 }, by, screen);
+            self.resized_by_key = true;
+        } else {
+            self.shift_x += by.x;
+            self.shift_y += by.y;
+        }
+    }
+
     fn scroll_by(&mut self, d: f32) {
         self.scroll = (self.scroll + d).clamp(0.0, self.max_scroll);
     }
@@ -714,6 +744,7 @@ impl Open {
         let mut out = Outcome::Stay;
         let focused = self.focused;
         let mut moves = Vec::new();
+        let mut steps = Vec::new();
         input.events.retain(|e| match e {
             Event::Key { key, pressed, modifiers, .. } if focused || *key == Key::Escape => {
                 // (a layer above has the Esc: it stays in the input)
@@ -721,6 +752,13 @@ impl Open {
                     return true;
                 }
                 let ctrl = modifiers.command || modifiers.ctrl;
+                let arrow = matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown);
+                if focused && arrow && !ctrl && (modifiers.shift != modifiers.alt) {
+                    if *pressed {
+                        steps.push((*key, modifiers.shift));
+                    }
+                    return false;
+                }
                 if ctrl && !modifiers.alt && matches!(key, Key::D | Key::U) {
                     if *pressed {
                         moves.push(if *key == Key::D { self.page } else { -self.page });
@@ -754,6 +792,10 @@ impl Open {
         });
         for d in moves {
             self.scroll_by(d);
+        }
+        let screen = input.content_rect().size();
+        for (key, resizes) in steps {
+            self.arrow_step(key, resizes, screen);
         }
         out
     }
@@ -818,11 +860,15 @@ impl LinkPreview {
         let area = egui::ScrollArea::vertical().min_scrolled_height(shown).max_height(shown).auto_shrink([false, false]).vertical_scroll_offset(open.scroll).show(ui, |ui| {
             ui.set_width(ui.available_width());
             match &open.content {
-                Content::Note { rel, text, numbers } => {
+                Content::Note { rel, text, numbers, .. } => {
                     if text.trim().is_empty() {
                         ui.label(egui::RichText::new("The note is empty").color(theme::palette().muted));
-                    } else if let Some(a) = reader::show(ui, text, vault, rel, caches, (base, dark), &reader::Extras { numbers: numbers.clone(), scroll_to: None, ..Default::default() }) {
-                        action = Some((a, rel.clone()));
+                    } else {
+                        let extras = reader::Extras { numbers: numbers.clone(), scroll_to: None, ..Default::default() };
+                        // (the key that ticks the task under the pointer is for the note of the tab, whose places these are not, TASK-012)
+                        if let Some(a) = reader::keeping_hovered_task(&ui.ctx().clone(), || reader::show(ui, text, vault, rel, caches, (base, dark), &extras)) {
+                            action = Some((a, rel.clone()));
+                        }
                     }
                 }
                 Content::Missing(name) => {
@@ -859,13 +905,13 @@ impl LinkPreview {
                     Some(Err(why)) => {
                         ui.label(egui::RichText::new("The page could not be loaded").strong().color(theme::palette().link_missing));
                         ui.label(egui::RichText::new(why.as_str()).color(theme::palette().text));
-                        ui.label(egui::RichText::new(url.as_str()).small().color(theme::palette().muted));
+                        ui.label(egui::RichText::new(url.as_str()).color(theme::palette().muted));
                     }
                     Some(Ok(p)) => {
                         if !p.title.is_empty() {
                             ui.label(egui::RichText::new(p.title.as_str()).strong().size(base * 1.15).color(theme::palette().heading));
                         }
-                        ui.label(egui::RichText::new(url.as_str()).small().color(theme::palette().link));
+                        ui.label(egui::RichText::new(url.as_str()).color(theme::palette().link));
                         if !p.description.is_empty() {
                             ui.add_space(4.0);
                             ui.label(egui::RichText::new(p.description.as_str()).italics().color(theme::palette().text));

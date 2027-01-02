@@ -1,7 +1,8 @@
 #!/bin/bash
 # Makes a release (FORGE-014, ADR-0018): the tag `vX.Y.Z` of the current `origin/main`. Forgejo's
-# CI checks it; when it is green, its `mirror` job pushes `main` and the tag to GitHub, which
-# builds and publishes the release (BUILD-012, BUILD-016).
+# CI runs its light checks; when they are green, its `mirror` job pushes `main` and the tag to GitHub, which
+# builds, tests and publishes the release (BUILD-012, BUILD-016, ADR-0094). Nothing is tagged without a passed full check of the
+# code (FORGE-042: `scripts/land.sh --check-only --release --all-tests <branch>`, and the coverage record of DEV-128).
 #
 #   scripts/make-release.sh [--dry-run] [--issue N] [--skip-bench] [--allow-perf-regression] [--ignore-github-check] [--ignore-code-scanning] [patch|minor|major|X.Y.Z]
 #
@@ -9,7 +10,9 @@
 # 0.4.0, the version the check tags of scripts/make-tag.sh led up to); `patch`, `minor` or
 # `major` raise the last release. On a branch `release/vX.Y.Z` it bumps Cargo.toml and
 # Cargo.lock, turns `## [Unreleased]` and docs/changelog-pending/*.md into the section
-# `## [X.Y.Z] - <date>`, runs the release check (BUILD-013), commits naming the issue
+# `## [X.Y.Z] - <date>`, adds the ids of the shipped shapes
+# to crates/shale-addon-drawio/shapes/released-ids.txt (SHAPE-004, scripts/released-shape-ids.sh: ids are only added, and a list that
+# lost one stops the release; a dry run says how many would be added), runs the release check (BUILD-013), commits naming the issue
 # "Release X.Y.Z" (made with gh when there is none; --issue N names another), lands it with
 # `scripts/land.sh --release`, checks the landed merge (BUILD-013, and docs/changelog-pending/
 # empty), tags it and pushes the tag to `origin`. The landing lock is held for the whole run (a
@@ -23,9 +26,9 @@
 # It also makes the binary size report (scripts/size-report.sh, BUILD-045: docs/size-report.md, its charts and
 # history) in the release worktree, so it is in the release commit; a dry run does not build it.
 # Before anything is changed it looks at GitHub's workflow main-check (BUILD-039, ADR-0025, #453):
-# when its latest run on `main` is red or still running (macOS or Windows fail there at the check tag,
-# before a release is made) the release stops; --ignore-github-check skips that, and a gh that
-# cannot answer stops it too. A dry run reports it.
+# when a Linux x86_64 test job of its latest run on `main` is red or still running the release stops;
+# macOS, Windows and Linux arm64 only get a note (ADR-0095). --ignore-github-check skips that, and a gh
+# that cannot answer stops it too. A dry run reports it.
 # It also looks at GitHub's code scanning (CodeQL, BUILD-058, FORGE-036): the release stops while an alert of
 # severity high or critical is open on `main` (only the count and the address of the page are printed, the alerts
 # are private), or while the newest CodeQL analysis of `main` is of an older commit than GitHub's `main`;

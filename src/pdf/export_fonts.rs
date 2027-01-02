@@ -3,20 +3,41 @@
 //! the faces of the chosen families known to the writer, and collects what could not be used.
 
 use crate::fonts::resolve::{self, Chosen, Engine, FaceKind, Request, Role, Values};
-use crate::fonts::scan::Catalogue;
+use crate::fonts::scan::{scan_system, scan_vault, Catalogue};
 use crate::pdf::export::ExportOptions;
 use crate::pdf::write::{register_family, FontKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What an export needs to look fonts up: what the font scan found and what the vault's settings
-/// say (CFG-080). The window makes it when the export starts; an export without one sets the
-/// text in the fonts of a note's words `sans`, `serif` and `mono` only.
+/// say (CFG-080). The window makes it when the export starts, the command line with [`ask_now`]; an export without one
+/// sets the text in the fonts of a note's words `sans`, `serif` and `mono` only.
 #[derive(Clone, Debug)]
 pub struct FontsAsk {
     pub catalogue: Catalogue,
     pub vault: Values,
     /// The system fonts were not in when the export started and it did not wait for them any longer.
     pub late: bool,
+}
+
+/// What an export without a window looks fonts up in (CLI-021): the faces of the vault's own font folders, read now, and
+/// the installed fonts only when a value of `note` or of the vault's settings names a font that the vault does not have.
+/// `note` is the note's values, or a book's top folder note's.
+pub fn ask_now(vault_root: &Path, note: &Values, vault: Values) -> FontsAsk {
+    let mut catalogue = Catalogue { vault: Arc::new(scan_vault(vault_root)), system: Arc::default(), system_ready: false, generation: 1 };
+    // asked as the built-in PDF asks: only it says that a name is still open (a TeX export would hand it to TeX Live)
+    let request = Request { engine: Engine::Pdf, vault_root, note: note.clone(), book: false, chapters: Vec::new(), set: None, vault: vault.clone() };
+    if resolve::resolve(&request, &catalogue).pending {
+        catalogue.system = Arc::new(scan_system(None));
+        catalogue.system_ready = true;
+    }
+    FontsAsk { catalogue, vault, late: false }
+}
+
+/// [`ask_now`] with the vault's settings, as `ExportOptions::fonts` takes it.
+pub fn ask_for_command(vault_root: &Path, note: &Values) -> Arc<FontsAsk> {
+    let vault = Values::of_settings(&crate::vault_state::VaultData::load(vault_root).0.settings);
+    Arc::new(ask_now(vault_root, note, vault))
 }
 
 /// The PDF and what the export has to say about it (the warnings of PDF-037).

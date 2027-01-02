@@ -4,6 +4,7 @@
 use super::choose::{build, build_with, fences, Built, DocInputs, Docs};
 use super::plan::HashCache;
 use super::settings::SinkSettings;
+use crate::extension::texts::{check_manifest, Package};
 use crate::vault::Vault;
 use crate::vault_state::{PublishSettings, VaultSettings};
 use serde_json::json;
@@ -578,7 +579,10 @@ fn ext_159_no_sink_of_any_manifest_is_sent_a_comment_in_either_form_of_a_note() 
     let mut declared: Vec<(String, SinkDecl)> = Vec::new();
     for entry in std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates")).unwrap().flatten() {
         let Ok(text) = std::fs::read_to_string(entry.path().join("manifest.toml")) else { continue };
-        let manifest: shale_source_protocol::Manifest = toml::from_str(&text).unwrap_or_else(|e| panic!("{} is not a manifest: {e}", entry.path().display()));
+        // (read as at an install: a label may be a key of the add-on's own texts, EXT-581)
+        let folder = entry.file_name().to_string_lossy().into_owned();
+        let package = Package::downloaded(entry.path(), folder.strip_prefix("shale-addon-").unwrap_or(&folder));
+        let manifest = check_manifest(&text, &package).unwrap_or_else(|e| panic!("{}: {e}", entry.path().display()));
         declared.extend(manifest.sinks.into_iter().map(|d| (format!("{}/{}", manifest.id, d.id), d)));
     }
     assert!(!declared.is_empty(), "no manifest of the crates declares a sink: the test would prove nothing");

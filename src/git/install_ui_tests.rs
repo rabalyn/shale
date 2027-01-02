@@ -59,15 +59,15 @@ impl T {
         self.hl.frames(&mut self.app, 3);
     }
 
-    /// Frames until `done` holds, up to a minute; the jobs are real, so no fixed number of frames is enough.
+    /// Frames until `done` holds, up to the hang guard; the jobs are real, so no fixed number of frames is enough.
     fn wait_until(&mut self, what: &str, done: impl Fn(&T) -> bool) {
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         loop {
             self.hl.frames(&mut self.app, 1);
             if done(self) {
                 return;
             }
-            assert!(start.elapsed() < Duration::from_secs(60), "{what}: not within a minute");
+            assert!(std::time::Instant::now() < end, "{what}: not within the hang guard");
             std::thread::sleep(Duration::from_millis(10));
         }
     }

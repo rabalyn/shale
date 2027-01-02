@@ -826,9 +826,11 @@ pub fn with_family<R>(font: &AreaFont, add: impl FnOnce() -> R) -> R {
     r
 }
 
-/// A size of the 14-point design of the dialogs, in the size of the area that is drawn.
+/// A size of the 14-point design of the dialogs, in the size of the area that is drawn, or of the
+/// font of the dialogs outside of an area (CFG-100).
 pub fn px(size: f32) -> f32 {
-    ACTIVE.with(|a| a.borrow().as_ref().map_or(size, |f| size * f.size / UI_SIZE))
+    let of = |f: &AreaFont| size * f.size / UI_SIZE;
+    ACTIVE.with(|a| a.borrow().as_ref().map(of)).or_else(|| UI_FONT.with(|a| a.borrow().as_ref().map(of))).unwrap_or(size)
 }
 
 /// How bold or italic text is drawn in the area that is being drawn, or in the font of the dialogs
@@ -876,9 +878,11 @@ pub fn bold_italic_of(family: &FontFamily) -> (bool, bool) {
     v.map_or((false, false), |v| (v.bold(), v.italic()))
 }
 
-/// A font of `size` points of the 14-point design, in the font and size of the area that is drawn.
+/// A font of `size` points of the 14-point design, in the font and size of the area that is drawn,
+/// or of the font of the dialogs outside of an area (CFG-100).
 pub fn font(size: f32) -> FontId {
-    ACTIVE.with(|a| a.borrow().as_ref().map_or_else(|| FontId::proportional(size), |f| FontId::new(size * f.size / UI_SIZE, f.family.clone())))
+    let of = |f: &AreaFont| FontId::new(size * f.size / UI_SIZE, f.family.clone());
+    ACTIVE.with(|a| a.borrow().as_ref().map(of)).or_else(|| UI_FONT.with(|a| a.borrow().as_ref().map(of))).unwrap_or_else(|| FontId::proportional(size))
 }
 
 #[cfg(test)]

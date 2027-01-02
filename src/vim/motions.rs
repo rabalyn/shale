@@ -182,7 +182,7 @@ pub(super) fn motion(c: &[char], pos: usize, ch: char, n: Option<usize>, col: us
         'w' | 'W' => (r(&|at| word_forward_raw(c, at, big)).min(c.len().saturating_sub(1)), Kind::Exclusive),
         'b' | 'B' => (r(&|at| word_backward(c, at, big)), Kind::Exclusive),
         'e' | 'E' => (r(&|at| word_end(c, at, big)), Kind::Inclusive),
-        '0' => (line_start(c, pos), Kind::Exclusive),
+        '0' | super::HOME => (line_start(c, pos), Kind::Exclusive),
         '^' => (first_non_blank(c, pos), Kind::Exclusive),
         '$' => {
             let mut at = pos;
@@ -197,7 +197,9 @@ pub(super) fn motion(c: &[char], pos: usize, ch: char, n: Option<usize>, col: us
         }
         // (a count names the number the gutter shows; without one they go to the last and the first line of the note, EDIT-334)
         'G' => (line_n(c, n.map_or(usize::MAX, |n| numbered_line(c, n)).min(c.len())), Kind::Linewise),
-        'g' => (line_n(c, n.map_or(0, |n| numbered_line(c, n)).min(c.len())), Kind::Linewise),
+        // Ctrl+End: the last character of the note, or of the line a count names
+        super::NOTE_END => (last_on_line(c, line_n(c, n.map_or(usize::MAX, |n| numbered_line(c, n)).min(c.len()))), Kind::Inclusive),
+        'g' | super::NOTE_START => (line_n(c, n.map_or(0, |n| numbered_line(c, n)).min(c.len())), Kind::Linewise),
         _ => return None,
     })
 }
@@ -230,7 +232,7 @@ fn line_motion(c: &[char], pos: usize, down: bool, times: usize, col: usize, op:
     if op && !moved {
         return None;
     }
-    let to = if moved { (at + col).min(last_on_line(c, at)) } else { pos };
+    let to = if moved { at.saturating_add(col).min(last_on_line(c, at)) } else { pos };
     Some((to, if op { Kind::Linewise } else { Kind::Exclusive }))
 }
 

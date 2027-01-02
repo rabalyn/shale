@@ -12,6 +12,8 @@ impl NoteEditor {
     /// Draw the grids of the tables, then open the menu where `right_click` was: not in the box of a table cell being edited.
     pub(super) fn paint_tables_and_menu(&mut self, ui: &mut Ui, (view, text): (&View, &str), cx: &TableCx, rel: &Path, right_click: Option<Pos2>) {
         let grid = self.paint_tables(ui, view, cx, rel, right_click);
+        self.cell_table_menu(ui.ctx(), (text, rel));
+        self.show_table_menu(ui.ctx(), (text, rel));
         if let Some(p) = right_click.filter(|_| grid != Some(None)) {
             self.open_menu(ui, text, rel, (view, p), grid.flatten());
         }
@@ -55,6 +57,18 @@ impl NoteEditor {
         self.set_selection(ctx, CCursorRange::two(egui::text::CCursor::new(chars.0), egui::text::CCursor::new(chars.1)));
         self.last_selection = Some((chars.1, chars.0));
         self.keep_selection = Some((chars, 3));
+    }
+
+    /// The selection of what a dialog of the app put into the note (EDIT-506): as [`menu_place`](Self::menu_place). Vim outside insert
+    /// mode has a cursor, not a selection, and it goes to the start.
+    pub fn place_after_dialog(&mut self, ctx: &egui::Context, text: &str, sel: Range<usize>) {
+        if !self.vim_enabled || self.vim.mode == crate::vim::Mode::Insert {
+            return self.menu_place(ctx, text, sel);
+        }
+        self.menu_place(ctx, text, sel.start..sel.start);
+        let at = markdown::byte_to_char(text, sel.start);
+        self.vim.reset(text, at);
+        self.vim_expected = Some((at, at));
     }
 
     /// The pick of the last frame. An entry is done to the text the menu was opened on, or not at all. True when the text changed.

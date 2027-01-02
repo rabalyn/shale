@@ -1,0 +1,75 @@
+format = 1
+name = "XTP R HD 4K"
+title = "XTP receiver with HDMI output"
+description = "Takes an XTP cable back to HDMI and audio."
+role = "receiver"
+keywords = ["xtp", "receiver"]
+source = "Specifications XTP R HD 4K, 6581-D8; XTP II systems brochure rev. G6 (article number, rear view)"
+body = "box"
+
+[[variants]]
+article = "60-1524-13"
+
+[[ports]]
+id = "xtp-in"
+kind = "xtp"
+dir = "in"
+side = "left"
+label = "XTP in"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "spdif-out"
+kind = "audio-digital"
+dir = "out"
+side = "right"
+label = "S/PDIF out"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN (pass-through)"
+
+[[ports]]
+id = "rs232-ir"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR over XTP"
+modes = ["ir"]
+
+[[ports]]
+id = "relays"
+kind = "relay"
+dir = "out"
+side = "bottom"
+label = "Relays 1-2"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

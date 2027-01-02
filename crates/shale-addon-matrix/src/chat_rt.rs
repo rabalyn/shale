@@ -236,11 +236,12 @@ pub(super) fn sync_state(service: &SyncServiceState, list: &ListState, reason: O
     }
 }
 
-/// What the device can do with encrypted history (CHAT-300).
-fn trust_of(verification: &VerificationState, recovery: RecoveryState) -> TrustState {
-    match (verification, recovery) {
-        (VerificationState::Verified, RecoveryState::Incomplete) => TrustState::NeedsRecoveryKey,
-        (VerificationState::Verified, _) => TrustState::Verified,
+/// What the device can do with encrypted history (CHAT-300). `trusted`: the device list calls this device verified, which also asks whether the
+/// person verified the account's identity here. The SDK's state alone says only that the identity which the server shows signed the device.
+fn trust_of(verification: &VerificationState, trusted: bool, recovery: RecoveryState) -> TrustState {
+    match (verification, trusted, recovery) {
+        (VerificationState::Verified, true, RecoveryState::Incomplete) => TrustState::NeedsRecoveryKey,
+        (VerificationState::Verified, true, _) => TrustState::Verified,
         _ => TrustState::Unverified,
     }
 }
@@ -380,10 +381,18 @@ impl ChatRt {
         let verification = encryption.verification_state();
         let recovery = encryption.recovery();
         let backups = encryption.backups();
-        let all = futures_util::stream::select(futures_util::stream::select(verification.clone().map(|_| ()), recovery.state_stream().map(|_| ())), backups.state_stream().map(|_| ()));
+        // the account's own identity is trusted, or no longer, without a change of the state above
+        let own = self.client.user_id().map(ToOwned::to_owned);
+        let identity = futures_util::stream::iter(encryption.user_identities_stream().await.ok()).flatten().filter_map(|u| {
+            let ours = own.as_ref().is_some_and(|own| u.new.contains_key(own) || u.changed.contains_key(own));
+            std::future::ready(ours.then_some(()))
+        });
+        let states = futures_util::stream::select(verification.clone().map(|_| ()), recovery.state_stream().map(|_| ()));
+        let all = futures_util::stream::select(futures_util::stream::select(states, identity), backups.state_stream().map(|_| ()));
         futures_util::pin_mut!(all);
         loop {
-            let (trust, backup) = (trust_of(&verification.get(), recovery.state()), super::chat_trust::backup_of(backups.state()));
+            let trusted = matches!(encryption.get_own_device().await, Ok(Some(d)) if d.is_verified_with_cross_signing());
+            let (trust, backup) = (trust_of(&verification.get(), trusted, recovery.state()), super::chat_trust::backup_of(backups.state()));
             self.publish_info(|i| {
                 i.trust = trust;
                 i.backup = backup;
@@ -880,3 +889,27 @@ impl ChatRt {
 #[cfg(test)]
 #[path = "chat_rt_gate_tests.rs"]
 mod gate_tests;
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    // spec: CHAT-300
+    #[test]
+    fn chat_300_a_device_counts_as_verified_only_when_the_identity_that_signed_it_is_trusted_here() {
+        use {RecoveryState as R, TrustState as T, VerificationState as V};
+        let cases = [
+            (V::Verified, true, R::Enabled, T::Verified),
+            (V::Verified, true, R::Incomplete, T::NeedsRecoveryKey),
+            // signed by an identity that nobody verified on this device: the device list says "not verified" too
+            (V::Verified, false, R::Enabled, T::Unverified),
+            (V::Verified, false, R::Incomplete, T::Unverified),
+            (V::Unverified, true, R::Enabled, T::Unverified),
+            (V::Unknown, true, R::Enabled, T::Unverified),
+        ];
+        for (state, trusted, recovery, wanted) in cases {
+            let case = format!("{state:?} {trusted} {recovery:?}");
+            assert_eq!(trust_of(&state, trusted, recovery), wanted, "{case}");
+        }
+    }
+}

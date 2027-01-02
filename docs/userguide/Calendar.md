@@ -87,8 +87,12 @@ The add-on sends your password only to the server of the login. If that server s
   the pointer on it, and a ✕ removes it. A name or address that no address book knows becomes a **new** person: write `Jane Roe <jane@example.org>`,
   a plain address, or only a name. When you save, the event lists every attendee that has an address (they show as "no answer" until they reply),
   in a local calendar and a CalDAV calendar alike, and each new person gets a note in your own address book; a toast says how many.
+  A [[Tags and people#Contact groups|contact group]] is in the list too, marked as a group with its number of people: taking it adds
+  all of them, each with the address from the properties of their note (or, without one there, the first in its text), and the chip shows it. A person who is on the event already (the same contact, or one of their addresses) is not added again; where that
+  address is under another name, the row says who was left out and by which address. People who only share a name are all added,
+  and their chips show the address (or the address book) to tell them apart. An address two of them share is written to the event once.
   Without an address book the event is saved and no notes are made. A person with a name and no address gets a note but is not listed
-  in the event, because an invitation needs an address. A meeting note made from the event links all of them with `{{event:attendees}}` ([[Templates]]).
+  in the event, because an invitation needs an address; the row names those people under the chips. A meeting note made from the event links all of them with `{{event:attendees}}` ([[Templates]]).
 
 - Moving an event's start moves its end along; changing the end never moves the start.
 - "Save to" chooses any calendar. Moving an event writes it to the new calendar first and

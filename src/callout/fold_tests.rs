@@ -17,6 +17,12 @@ fn edit_159_the_fold_mark_is_found_in_the_head_line_and_written_as_one_character
     assert!(set_mark(&mut text, 9, Fold::Closed));
     assert_eq!(text, "> [!info]- T\n> body -\n");
     assert!(!set_mark(&mut text, 999, Fold::Open), "outside the text");
+    // a dash that is not the mark of a callout's head line stays one
+    // the break: in `set_mark` leave out the comparison with `mark_in_line`
+    let mut text = "a - b\n> [!info] T - t\n- item [!x]-\n".to_string();
+    for at in 0..text.len() {
+        assert!(!set_mark(&mut text, at, Fold::Open), "{at}");
+    }
 }
 
 // spec: EDIT-159

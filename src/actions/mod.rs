@@ -5,6 +5,8 @@
 
 mod capture;
 mod export;
+#[cfg(test)]
+mod export_options_tests;
 mod export_tex;
 mod import;
 pub mod mail;
@@ -316,6 +318,7 @@ pub fn run(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         "update.check" => update::check(ctx),
         "update.install" => update::install(ctx),
         "sync.now" => crate::gitsync::action::now(ctx),
+        "sync.drop-folder" => sync::drop_folder(inv, ctx),
         "sync.status" => sync::status(ctx),
         "status" => status::status(ctx),
         "capture" => capture::without_window(inv),

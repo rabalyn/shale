@@ -1,0 +1,37 @@
+format = 1
+name = "DMX node"
+description = "Turns lighting data from the network into DMX."
+role = "other"
+picture = "node"
+way = "support"
+keywords = ["art-net", "sacn", "network"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "left"
+label = "LAN"
+
+[[ports]]
+id = "dmx-out-1"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "DMX out 1"
+
+[[ports]]
+id = "dmx-out-2"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "DMX out 2"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power in"

@@ -9,7 +9,7 @@ use crate::name_match::{self, Names, Needle};
 use crate::picker::ListKeys;
 use crate::theme;
 use crate::vault::{name_key, rel_to_string, Vault};
-use eframe::egui::{self, Context, FontId};
+use eframe::egui::{self, Context};
 use std::path::{Path, PathBuf};
 
 /// How many notes the list shows at most.
@@ -63,7 +63,7 @@ impl State {
 pub fn show(ctx: &Context, query: &mut String, sel: &mut usize, state: &mut State, vault: Option<&Vault>, keymap: &Keymap, actions: &mut Vec<Action>) -> bool {
     let mut keep = true;
     let resp = Dialog::new("quick-switch", "Open a note").width(520.0).show(ctx, |ui| {
-        let r = ui.add(egui::TextEdit::singleline(query).hint_text("Find or create a note…").desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
+        let r = ui.add(egui::TextEdit::singleline(query).hint_text("Find or create a note…").desired_width(f32::INFINITY).font(theme::body_font()));
         r.request_focus();
         let Some(v) = vault else { return };
         let Listed { items, create } = state.listed(v, query);
@@ -81,7 +81,7 @@ pub fn show(ctx: &Context, query: &mut String, sel: &mut usize, state: &mut Stat
         if *create && ui.selectable_label(*sel == items.len(), egui::RichText::new(format!("＋ Create “{}”", query.trim())).color(theme::palette().link_missing)).clicked() {
             pick = Some(items.len());
         }
-        theme::prose(ui, muted(ListKeys::hint(keymap)).size(11.5));
+        theme::prose(ui, muted(ListKeys::hint(keymap)));
         if let Some(p) = pick {
             if p < items.len() {
                 actions.push(Action::Open { rel: items[p].0.clone(), new_tab: false });

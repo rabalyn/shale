@@ -112,6 +112,18 @@ pub(super) struct Space {
 }
 
 impl Windowed {
+    /// Whether the body of `text` is another one than the table follows, or `text` that of another note than `rel` was: asked before a frame, it
+    /// says that something else than this editor changed the text (EDIT-508). The properties alone do not count: a save stamps them.
+    pub(super) fn is_another(&self, rel: &std::path::Path, text: &str) -> bool {
+        let body = |t: &str| t.split_inclusive('\n').take(markdown::front_matter_lines(t)).map(str::len).sum::<usize>();
+        self.rel != rel || self.table.as_ref().is_some_and(|t| t.shadow != text && t.shadow[body(&t.shadow)..] != text[body(text)..])
+    }
+
+    /// The note the table follows and its copy of the text: between two frames, the note as the editor drew it last (EDIT-512).
+    pub(super) fn drawn(&self) -> Option<(&Path, &str)> {
+        self.table.as_ref().map(|t| (self.rel.as_path(), t.shadow.as_str()))
+    }
+
     /// The table follows `text`, which the editor or something else changed (a table that is made now has the metrics of the last frame).
     pub(super) fn follow_text(&mut self, rel: &std::path::Path, text: &str) {
         if self.rel != rel {
@@ -253,6 +265,11 @@ impl Windowed {
     pub(super) fn web_links(&mut self, text: &str, range: Range<usize>) -> Vec<crate::lists::WebLink> {
         let t = self.table.as_ref().expect("the table follows the text of every frame");
         self.derived.web_links(&t.blocks, text, range)
+    }
+
+    /// The text the table follows: after a frame, the note as it was drawn.
+    pub(super) fn text(&self) -> &str {
+        self.table.as_ref().map_or("", |t| t.shadow.as_str())
     }
 
     pub(super) fn blocks(&self) -> &NoteBlocks {

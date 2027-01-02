@@ -13,14 +13,17 @@ use std::sync::{Arc, Mutex};
 const GUARD: Duration = Duration::from_secs(120);
 pub(super) const EDIT: &str = "typed when the session ended";
 
-/// A window with the system's request (a state of its own) and a folder for the recovery.
-pub(super) fn window(tag: &str) -> (W, &'static State, test_dir::TestDir) {
+/// A window with the system's request (a state of its own) and a folder for the recovery. The window owns the folder: it settles when it is dropped, which
+/// can write the recovery files once more, so the folder goes after it.
+pub(super) fn window(tag: &str) -> (W, &'static State, PathBuf) {
     let mut w = W::with_held_timers(tag);
     let state: &'static State = Box::leak(Box::new(State::new()));
     w.app.program_end.source = state;
     let recovery = test_dir::TestDir::new(&format!("program-end-recovery-{tag}"));
     w.app.recovery.root = recovery.to_path_buf();
-    (w, state, recovery)
+    let root = recovery.to_path_buf();
+    w.kept.push(recovery);
+    (w, state, root)
 }
 
 /// `logic` as eframe calls it.
@@ -407,7 +410,7 @@ fn count_round(by: Duration) {
 }
 
 /// A window whose chat account takes a message and never says that it is in the send queue; one message is held.
-fn never_confirming(tag: &str) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock) {
+fn never_confirming(tag: &str) -> (W, PathBuf, crate::ui_test_support::HeldClock) {
     let clock = crate::ui_test_support::HeldClock::new();
     let (mut w, _state, recovery) = window(tag);
     let script = crate::chat::state::testing::Script::default();
@@ -488,7 +491,7 @@ fn hold_in(w: &mut W, name: &str, body: &str, thread: Option<&str>) {
 
 /// The window after "Send now": every named account has been handed one message ("from <name>") and never confirms it, and the plain file of the kept messages is in the
 /// recovery folder. The rounds of the wait are counted from zero.
-fn handed_over(tag: &str, names: &[&str]) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock, Vec<crate::chat::state::testing::Script>) {
+fn handed_over(tag: &str, names: &[&str]) -> (W, PathBuf, crate::ui_test_support::HeldClock, Vec<crate::chat::state::testing::Script>) {
     let clock = crate::ui_test_support::HeldClock::new();
     let (mut w, _state, recovery) = window(tag);
     w.app.chat.undelivered = crate::chat::undelivered::Undelivered::new(recovery.join("chat-undelivered.json"));
@@ -575,7 +578,7 @@ const THREAD: &str = "$thread";
 
 /// Account "a" had one message that its first source never confirmed; then its source was replaced (`drop_out`: it dropped out of the settings and came back), and a new message
 /// was handed to the new source. The new source is returned.
-fn old_source_gone_new_message_handed_over(tag: &str, drop_out: bool) -> (W, test_dir::TestDir, crate::ui_test_support::HeldClock, crate::chat::state::testing::Script) {
+fn old_source_gone_new_message_handed_over(tag: &str, drop_out: bool) -> (W, PathBuf, crate::ui_test_support::HeldClock, crate::chat::state::testing::Script) {
     let (mut w, recovery, clock, _old) = handed_over(tag, &["a"]);
     if drop_out {
         w.app.chat.sync_accounts(&[]);
@@ -1048,4 +1051,106 @@ fn frg_187_forge_texts_that_cannot_be_kept_go_to_the_recovery_folder_each_in_its
         assert_eq!(count_holding(&recovery, "Comment on issue 7 of ada/shale"), 1, "the file says what the text was for");
         assert_eq!(count_holding(&recovery, "Comment on issue 9"), 0, "an empty box is no text");
     }
+}
+
+/// A window whose graph views are written to its vault (the tests do not write them by themselves), and the file of the main view.
+fn graph_window(tag: &str) -> (W, &'static State, PathBuf, PathBuf) {
+    let (mut w, state, recovery) = window(tag);
+    let root = w.app.vdata.root.clone();
+    let (_, problems) = w.app.graphs.open_vault(&root, true, &mut w.app.vdata.settings);
+    assert!(problems.is_empty(), "{problems:?}");
+    w.app.graphs.set_tree(w.app.sync.tree.clone());
+    let file = root.join(".shale").join("graphs").join("main.json");
+    (w, state, recovery, file)
+}
+
+fn change_graph(w: &mut W, click: crate::graph::GraphClick) {
+    assert!(super::graph_event(&mut w.app.graphs, &crate::graph::GraphId::main(), &mut w.app.vdata, false, &mut vec![], click));
+}
+
+fn rings() -> crate::graph::GraphClick {
+    crate::graph::GraphClick::Layout(crate::graph::Layout::Rings)
+}
+
+/// Where the main view goes when it cannot be written.
+fn recovered_graph(recovery: &Path) -> PathBuf {
+    recovery.join(crate::today::today_string()).join("graphs").join("main.json")
+}
+
+// spec: LINK-072, DATA-028
+// the break: in `end_saves` leave out the step "the graph views"
+#[test]
+fn link_072_a_graph_view_changed_just_before_the_end_is_in_its_file() {
+    for (how, tag) in [(Leave::Closed, "graph-end-closed"), (Leave::SessionEnd, "graph-end-session")] {
+        let (mut w, _state, recovery, file) = graph_window(tag);
+        change_graph(&mut w, rings());
+        assert!(!file.exists(), "not written yet");
+        w.app.end_program(how);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("rings"), "{how:?}");
+        assert!(!recovered_graph(&recovery).exists(), "{how:?}: written, so not put aside too");
+    }
+}
+
+// spec: LINK-072, SYNC-146, DATA-038
+// the break: in `save_changed_graph_views` answer `(vec![], true)` when `try_hold` gives none (the view is not put into the recovery folder)
+#[test]
+fn link_072_at_the_end_with_the_vault_s_files_held_the_graph_view_goes_to_the_recovery_folder() {
+    for (how, tag) in [(Leave::Closed, "graph-held-closed"), (Leave::SessionEnd, "graph-held-session")] {
+        let (mut w, state, recovery, file) = graph_window(tag);
+        change_graph(&mut w, rings());
+        // the system has asked and no time is left: no step of either way waits for the lock
+        w.app.program_end.deadline = Duration::ZERO;
+        state.request();
+        let held = w.app.sync.tree.try_hold().expect("the lock is free");
+        w.app.end_program(how);
+        assert!(!file.exists(), "{how:?}: nothing is written into the vault");
+        assert!(std::fs::read_to_string(recovered_graph(&recovery)).unwrap().contains("rings"), "{how:?}");
+        drop(held);
+    }
+}
+
+// spec: LINK-072, DATA-032, DATA-035
+// the break: in `Graphs::flush_all` leave out `failed.extend(..)` in the `Err(e)` arm (a view whose write failed is lost)
+#[test]
+fn link_072_a_graph_view_that_cannot_be_written_at_the_end_keeps_the_old_file_and_goes_to_the_recovery_folder() {
+    use shale_fsio::fault::{self, Fault, Step};
+    for (how, tag) in [(Leave::Closed, "graph-fail-closed"), (Leave::SessionEnd, "graph-fail-session")] {
+        let (mut w, _state, recovery, file) = graph_window(tag);
+        change_graph(&mut w, rings());
+        assert!(w.app.graphs.save_now(&crate::graph::GraphId::main()).is_none());
+        let old = std::fs::read(&file).unwrap();
+        change_graph(&mut w, crate::graph::GraphClick::Follow(true));
+        // armed inside the step, so that no write of an earlier step takes the fault
+        let armed = Arc::new(Mutex::new(None));
+        let keep = armed.clone();
+        w.app.program_end.gate = Some(Box::new(move |what| {
+            if what == "the graph views" {
+                *keep.lock().unwrap() = Some(fault::arm(Step::Write, 0, Fault::Error));
+            }
+        }));
+        w.app.end_program(how);
+        assert!(armed.lock().unwrap().take().is_some(), "{how:?}: the step ran");
+        assert_eq!(std::fs::read(&file).unwrap(), old, "{how:?}: the old file is whole");
+        assert!(std::fs::read_to_string(recovered_graph(&recovery)).unwrap().contains("\"follow\": true"), "{how:?}");
+    }
+}
+
+// spec: LINK-072, SYNC-146
+// the break: in `save_changed_graph_views` take the lock (`try_hold`) before `has_unsaved` is asked
+#[test]
+fn link_072_the_end_with_no_changed_graph_view_asks_for_no_lock_and_writes_no_file() {
+    let (mut w, _state, recovery, file) = graph_window("graph-end-clean");
+    let tree = w.app.sync.tree.clone();
+    let takes = Arc::new(Mutex::new(Vec::new()));
+    let keep = takes.clone();
+    w.app.program_end.gate = Some(Box::new(move |what| {
+        // the step, and the one after it
+        if what == "the graph views" || what == "the configuration" {
+            keep.lock().unwrap().push(tree.takes());
+        }
+    }));
+    w.app.end_program(Leave::Closed);
+    let takes = takes.lock().unwrap().clone();
+    assert!(takes.len() == 2 && takes[0] == takes[1], "{takes:?}");
+    assert!(!file.exists() && !recovered_graph(&recovery).exists());
 }

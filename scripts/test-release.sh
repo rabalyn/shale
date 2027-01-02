@@ -48,9 +48,20 @@ case "$1 $2" in
     [ -z "${GH_RELEASE_FAIL:-}" ] || { echo "gh: no network" >&2; exit 1; }
     echo "${GH_RELEASE_TAG:-}" ;;
   "run list")
-    # the main-check runs on GitHub (BUILD-039): GH_RUN_FAIL makes gh fail, GH_RUN_OUT is the list (tab-separated)
+    # the main-check runs on GitHub (BUILD-039): GH_RUN_FAIL makes gh fail, GH_RUN_OUT holds one run (a JSON
+    # object) per line; the -q filter of the call is applied with jq, as gh does
     [ -z "${GH_RUN_FAIL:-}" ] || { echo "gh: no network" >&2; exit 1; }
-    [ -z "${GH_RUN_OUT:-}" ] || printf '%b\n' "$GH_RUN_OUT" ;;
+    filter=""; prev=""
+    for a in "$@"; do [ "$prev" = -q ] && filter=$a; prev=$a; done
+    printf '%s\n' "${GH_RUN_OUT:-}" | jq -s . | jq -r "$filter" ;;
+  "run view")
+    # the jobs of the run $3: the file $GH_JOBS_DIR/$3, one job per line as `status conclusion name`;
+    # a missing file makes gh fail
+    [ -f "$GH_JOBS_DIR/$3" ] || { echo "gh: no such run" >&2; exit 1; }
+    filter=""; prev=""
+    for a in "$@"; do [ "$prev" = -q ] && filter=$a; prev=$a; done
+    jq -Rn '{jobs: [inputs | select(. != "") | capture("^(?<status>[^ ]+) (?<conclusion>[^ ]+) (?<name>.*)$")
+      | if .conclusion == "-" then .conclusion = "" else . end]}' "$GH_JOBS_DIR/$3" | jq -r "$filter" ;;
   api\ *)
     # code scanning (BUILD-058, FORGE-036): GH_CS_FAIL makes gh fail; GH_CS_PAGES holds one page of alerts (a JSON array) per
     # line, and only --paginate reads past the first; GH_CS_ANALYSIS is the commit of the newest analysis (empty: none),
@@ -120,7 +131,7 @@ git init -q --bare "$TMP/remote.git"
 git clone -q "$TMP/remote.git" "$TMP/work" 2>/dev/null
 cd "$TMP/work" || exit 1
 mkdir -p scripts .github docs/changelog-pending
-cp "$SRC"/scripts/{land.sh,release-lib.sh,make-tag.sh,make-release.sh,bench-release.sh,bench-env.sh,coverage-check.sh} scripts/
+cp "$SRC"/scripts/{land.sh,release-lib.sh,make-tag.sh,make-release.sh,bench-release.sh,bench-env.sh,coverage-check.sh,tested-here.sh,released-shape-ids.sh} scripts/
 cp "$SRC"/.github/{check-release.sh,release-notes.sh,ai-notice.md} .github/
 # the layout of FORGE-038: the one version in [workspace.package], an add-on crate and its manifest.toml at it, and an internal
 # crate (serde_yaml) that keeps its own version
@@ -150,9 +161,23 @@ Intro text.
 [Unreleased]: https://github.com/rabalyn/shale/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/rabalyn/shale/compare/v0.2.0...v0.3.0
 CL
+# the shipped shapes and the list of their released ids (SHAPE-004)
+SHAPES=crates/shale-addon-drawio/shapes
+IDS=$SHAPES/released-ids.txt
+mkdir -p "$SHAPES/it/net"
+printf 'x\n' > "$SHAPES/it/set.toml"
+printf 'x\n' > "$SHAPES/it/net/switch.toml"
+printf '# head\n# released with: none\n' > "$IDS"
 git add -A && git commit -q -m "Start (Refs #1)" && git tag -a v0.3.0 -m x && git push -q origin main v0.3.0
 
 # land <name> <file> <text> [message]: a change landed on main like any other
+# a recorded full check of origin/main (FORGE-042), as `land.sh --check-only --release --all-tests` writes it
+full_pass() {
+  git fetch -q origin
+  mkdir -p "$TMP/work/.git/land"
+  printf '%s\tyes\tyes\t%s\tdev\tabc1234\tyes\tyes\n' "$(git rev-parse 'origin/main^{tree}')" "$(date +%s)" >> "$TMP/work/.git/land/passed-trees.tsv"
+}
+NO_FULL_PASS=yes
 land() {
   git checkout -q -b "$1" origin/main
   mkdir -p "$(dirname "$2")"
@@ -160,6 +185,7 @@ land() {
   git add -A && git commit -q -m "${4:-$1 (Refs #1)}"
   git checkout -q main
   bash scripts/land.sh "$1" >/dev/null 2>&1 || echo "setup: landing $1 failed"
+  [ "$NO_FULL_PASS" = yes ] || full_pass
 }
 
 # expect <name> <0|1> <needle> <script> <args>…: runs a script, checks the exit code and the output
@@ -202,6 +228,13 @@ expect "dev_128: a release without a passed coverage check stops as well" 1 "no 
 cov_pass
 
 
+# FORGE-042: no tag without a full check of what it holds; the message of the tag names it
+expect "forge_042: a dry run reports the missing full check and goes on" 0 "(--dry-run) the check would stop here: tested-here.sh: no full check is recorded" make-tag.sh --dry-run minor
+expect "forge_042: a tag without a recorded full check stops" 1 "no full check is recorded" make-tag.sh minor
+check "forge_042: ...before anything was changed" '! remote_tag v0.4.0-rc.1 && [ "$(version_on_main)" = 0.3.0 ] && [ ! -s "$GH_LOG" ]'
+NO_FULL_PASS=
+full_pass
+
 # check tags (FORGE-013)
 expect "the first check tag needs a level" 1 "say patch, minor or major" make-tag.sh
 expect "a dry run names the tag" 0 "check tag: v0.4.0-rc.1" make-tag.sh --dry-run minor
@@ -210,10 +243,13 @@ check "a dry run changes nothing" '! remote_tag v0.4.0-rc.1 && [ "$(version_on_m
 expect "a check tag is not a release" 1 "a check tag is a pre-release" make-tag.sh 0.4.0
 expect "minor makes the first rc of the next minor version" 0 "pushed the tag to origin" make-tag.sh minor
 check "the tag is on the remote and points at the landed bump" 'remote_tag v0.4.0-rc.1 && [ "$(git rev-parse "v0.4.0-rc.1^{commit}")" = "$(git rev-parse origin/main)" ]'
+# the break: write the list for a check tag too (release-lib.sh, the `released-shape-ids.sh write` call outside `kind = release`)
+check "shape_004: a check tag leaves the list of released shape ids alone" '[ "$(git show "v0.4.0-rc.1:$IDS")" = "$(printf "# head\n# released with: none")" ]'
 check "main has the version in Cargo.toml and Cargo.lock" '[ "$(version_on_main)" = 0.4.0-rc.1 ] && git show origin/main:Cargo.lock | grep -A1 "name = \"shale\"" | grep -Fq "0.4.0-rc.1" && git show origin/main:Cargo.lock | grep -Fq "version = \"9.9.9\"" && git show origin/main:Cargo.toml | grep -Fq "other = { version = \"9.9.9\" }"'
 expect "dev_128: the version bump of the tag kept the record valid" 0 "coverage check passed for this code" coverage-check.sh passed origin/main
 check "forge_038: the check tag bumps the workspace version, the manifest of the add-on and the lock entries of shale and shale-addon-x together, and no other version" '[ "$(git show v0.4.0-rc.1:crates/shale-addon-x/manifest.toml | sed -n "s/^version = \"\\(.*\\)\"/\\1/p")" = 0.4.0-rc.1 ] && git show v0.4.0-rc.1:Cargo.toml | grep -Fq "[workspace.package]" && git show v0.4.0-rc.1:Cargo.toml | grep -Fq "version.workspace = true" && git show v0.4.0-rc.1:Cargo.lock | grep -A1 "name = \"shale-addon-x\"" | grep -Fq 0.4.0-rc.1 && git show v0.4.0-rc.1:Cargo.lock | grep -A1 "name = \"serde_yaml\"" | grep -Fq "0.9.34+shale-adapter" && git show v0.4.0-rc.1:crates/serde_yaml/Cargo.toml | grep -Fq "0.9.34+shale-adapter" && git show v0.4.0-rc.1:crates/shale-addon-x/Cargo.toml | grep -Fq "version.workspace = true"'
 check "the tag is annotated" '[ "$(git cat-file -t v0.4.0-rc.1)" = tag ]'
+check "forge_042: the tag message names the tested commit and its coverage, and the check of the tag passes" 'git cat-file tag v0.4.0-rc.1 | grep -Eq "^Tested-Commit: [0-9a-f]{40}$" && git cat-file tag v0.4.0-rc.1 | grep -Fq "Coverage: 80.00 % (limit 59.50 %)" && bash scripts/tested-here.sh check v0.4.0-rc.1 >/dev/null'
 check "build_045: the size report and its file of the helper programs are in the version commit of a check tag" '[ "$(git show v0.4.0-rc.1:docs/size-report.md)" = "size report of 0.4.0-rc.1 on 2026-11-17" ] && git show --stat --format= "origin/main^2" | grep -Fq docs/size-report.md && git show --stat --format= "origin/main^2" | grep -Fq docs/size-programs.tsv'
 check "the release issue was made and named in the commit" 'grep -Fq "issue create -R rabalyn/shale --title Release 0.4.0" "$GH_LOG" && git log -1 --format=%B "origin/main^2" | grep -Fq "Version 0.4.0-rc.1 (check tag, Refs #77)"'
 check "a check tag merges the pending files into [Unreleased], without a version section" '[ -z "$(git ls-tree origin/main docs/changelog-pending/)" ] && git show origin/main:CHANGELOG.md | sed -n "/^## \[Unreleased\]/,/^## \[0.3.0\]/p" | grep -Fq -- "- Two (#2)." && ! git show origin/main:CHANGELOG.md | grep -Fq "0.4.0"'
@@ -239,18 +275,73 @@ expect "an issue missing from the notes stops the release before landing" 1 "#9"
 check "nothing landed or tagged after the failed check" '! remote_tag v0.4.0 && [ "$(version_on_main)" = 0.4.0-rc.2 ] && ! git rev-parse -q --verify refs/heads/release/v0.4.0 >/dev/null'
 land notes9 docs/changelog-pending/I9.md $'### Fixed\n\n- Nine (#9).'
 expect "a release is not a pre-release" 1 "has no pre-release part" make-release.sh 0.4.0-rc.9
-# the main-check of GitHub (BUILD-039, #453); the latest run that was not cancelled decides
-R_GREEN='completed\tsuccess\taaaaaaa1111\thttps://example/run/1'
-R_RED='completed\tfailure\tbbbbbbb2222\thttps://example/run/2'
-R_RUN='in_progress\t\tccccccc3333\thttps://example/run/3'
-R_CANCEL='completed\tcancelled\tddddddd4444\thttps://example/run/4'
-GH_RUN_OUT="$R_RED" expect "a red main-check on GitHub stops the release" 1 "is failure" make-release.sh 0.4.0
-GH_RUN_OUT="$R_RUN\n$R_GREEN" expect "a main-check that is still running stops the release" 1 "is still in_progress" make-release.sh 0.4.0
-GH_RUN_OUT="$R_CANCEL\n$R_RED" expect "a cancelled run does not count: the red one before it stops" 1 "is failure" make-release.sh 0.4.0
+# the main-check of GitHub (BUILD-039, FORGE-020, #453): the Linux x86_64 jobs of the latest run decide (ADR-0095)
+export GH_JOBS_DIR="$TMP/jobs"
+mkdir -p "$GH_JOBS_DIR"
+# run_of <id> <status> <conclusion> <commit>
+run_of() { printf '{"databaseId":%s,"status":"%s","conclusion":"%s","headSha":"%s","url":"https://example/run/%s"}' "$1" "$2" "$3" "$4" "$1"; }
+ok='completed success'
+bad='completed failure'
+GREEN_JOBS="$ok gate
+$ok linux / archive
+$ok linux / run (1)
+$ok linux / run (2)
+$ok linux-arm64 / archive
+$ok linux-arm64 / run (1)
+$ok macos / run (1)
+$ok windows / run (1)"
+jobs_of() { printf '%s\n' "$2" > "$GH_JOBS_DIR/$1"; }
+jobs_of 1 "$GREEN_JOBS"
+jobs_of 2 "${GREEN_JOBS/$ok linux \/ run (2)/$bad linux \/ run (2)}"
+jobs_of 3 "$ok gate
+$ok linux / archive
+in_progress - linux / run (1)
+$ok linux / run (2)"
+jobs_of 4 "$ok gate
+completed cancelled linux / archive"
+jobs_of 5 "$ok gate
+$ok linux / archive
+$ok linux / run (1)
+$bad linux-arm64 / run (1)
+$bad macos / archive
+completed cancelled windows / run (1)"
+jobs_of 6 "$ok gate
+$ok linux / archive
+$ok linux / run (1)
+in_progress - macos / run (1)
+queued - windows / archive"
+jobs_of 7 "$ok gate
+completed skipped linux
+completed skipped macos
+completed skipped windows"
+jobs_of 8 "$ok gate
+$ok macos / run (1)"
+jobs_of 9 "$ok gate
+$ok linux / archive
+queued - macos / archive"
+R_GREEN=$(run_of 1 completed success aaaaaaa1111)
+R_RED=$(run_of 2 completed failure bbbbbbb2222)
+R_RUN=$(run_of 3 in_progress "" ccccccc3333)
+R_CANCEL=$(run_of 4 completed cancelled ddddddd4444)
+R_OTHERS=$(run_of 5 completed failure eeeeeee5555)
+R_OTHERS_RUN=$(run_of 6 in_progress "" fffffff6666)
+R_SKIPPED=$(run_of 7 completed success 1111111aaaa)
+R_NOLINUX=$(run_of 8 completed success 2222222bbbb)
+R_EARLY=$(run_of 9 in_progress "" 3333333cccc)
+GH_RUN_OUT="$R_RED" expect "a red main-check on GitHub stops the release" 1 "is failure for Linux x86_64 (linux / run (2))" make-release.sh 0.4.0
+GH_RUN_OUT="$R_RUN"$'\n'"$R_GREEN" expect "a main-check that is still running stops the release" 1 "are still in_progress" make-release.sh 0.4.0
+GH_RUN_OUT="$R_EARLY"$'\n'"$R_GREEN" expect "a running main-check whose test parts are not listed yet stops the release" 1 "are still in_progress" make-release.sh 0.4.0
+GH_RUN_OUT="$R_CANCEL"$'\n'"$R_RED" expect "a cancelled run does not count: the red one before it stops" 1 "is failure" make-release.sh 0.4.0
+GH_RUN_OUT="$R_SKIPPED"$'\n'"$R_GREEN" expect "a main-check that ran no Linux test stops the release" 1 "ran no Linux x86_64 test" make-release.sh 0.4.0
+GH_RUN_OUT="$R_NOLINUX"$'\n'"$R_GREEN" expect "a finished main-check without a Linux job stops the release" 1 "ran no Linux x86_64 test" make-release.sh 0.4.0
+GH_RUN_OUT="$(run_of 99 completed success 4444444dddd)" expect "a gh that cannot list the jobs stops the release" 1 "could not list the jobs" make-release.sh 0.4.0
 GH_RUN_FAIL=1 expect "a gh that cannot list the runs stops the release" 1 "could not list the main-check runs" make-release.sh 0.4.0
 GH_RUN_OUT="$R_RED" expect "--ignore-github-check skips the check" 0 "not looked at" make-release.sh --dry-run --ignore-github-check 0.4.0
 GH_RUN_OUT="$R_RED" expect "a dry run reports a red main-check and goes on" 0 "a release would stop here" make-release.sh --dry-run 0.4.0
-GH_RUN_OUT="$R_CANCEL\n$R_GREEN\n$R_RED" expect "a green main-check lets the release go on" 0 "main-check is green for aaaaaaa" make-release.sh --dry-run 0.4.0
+GH_RUN_OUT="$R_CANCEL"$'\n'"$R_GREEN"$'\n'"$R_RED" expect "a green main-check lets the release go on" 0 "main-check is green for aaaaaaa" make-release.sh --dry-run 0.4.0
+GH_RUN_OUT="$R_OTHERS" expect "red macOS, Windows and arm64 jobs do not stop the release" 0 "main-check is green for eeeeeee" make-release.sh --dry-run 0.4.0
+check "one note names every red job that does not stop it" '[ "$(printf "%s\n" "$OUT" | grep -c "^note: red on GitHub")" = 1 ] && printf "%s" "$OUT" | grep -Fq "does not stop a release (ADR-0095): linux-arm64 / run (1), macos / archive, windows / run (1): https://example/run/5" && ! printf "%s" "$OUT" | grep -Fq "would stop here"'
+GH_RUN_OUT="$R_OTHERS_RUN" expect "a macOS job that is still running does not stop the release" 0 "main-check is green for fffffff" make-release.sh --dry-run 0.4.0
 check "the check asked GitHub for the runs of main-check.yml on main" 'grep -Fq "run list -R rabalyn/shale --workflow main-check.yml --branch main" "$GH_LOG"'
 # the code scanning of GitHub (BUILD-058, FORGE-036): no alert of severity high or critical may be open on main, and the
 # newest CodeQL analysis must be of the commit main is at; only a count and the page are printed, never a finding
@@ -320,9 +411,13 @@ CL
 check "the changelog section merges [Unreleased] and the pending files by heading" 'diff -u "$TMP/want" "$TMP/cl"'
 check "the pending files are gone" '[ -z "$(git ls-tree origin/main docs/changelog-pending/)" ]'
 check "the release commit names the issue" 'git log -1 --format=%s "origin/main^2" | grep -Fxq "Release 0.4.0 (Refs #77)"'
+# the break: take the `released-shape-ids.sh write` call out of release-lib.sh
+check "shape_004: the first release writes all shape ids, in the release commit" '[ "$(git show "v0.4.0:$IDS")" = "$(printf "# head\n# released with: 0.4.0\nit/net/switch")" ] && git show --stat=200 --format= "origin/main^2" | grep -Fq released-ids.txt'
+check "forge_042: ...and the check of the release tag takes the added ids" 'bash scripts/tested-here.sh check v0.4.0 >/dev/null'
 check "the tag message names the version" '[ "$(git tag -l --format="%(contents:subject)" v0.4.0)" = "Shale 0.4.0" ]'
 # the size report builds with rustc's default linker whatever the caller set (BUILD-045)
-if [ "$(uname -s)" = Linux ]; then
+# (on x86_64 only, the one system a release is made for: BUILD-086; the Forgejo runner is arm64 and has no lld)
+if [ "$(uname -sm)" = "Linux x86_64" ]; then
   mkdir -p "$TMP/fake-cargo"
   printf '#!/bin/sh\nenv > "%s"\nexit 1\n' "$TMP/cargo-env" > "$TMP/fake-cargo/cargo"
   chmod +x "$TMP/fake-cargo/cargo"
@@ -385,6 +480,16 @@ check "no release worktree is left behind" '! git worktree list | grep -Fq relea
 git checkout -q -b unstray origin/main && git rm -q docs/changelog-pending/I11.md && git commit -q -m "unstray (Refs #1)" && git checkout -q main
 bash scripts/land.sh unstray >/dev/null 2>&1 || echo "setup: landing unstray failed"
 land pend20 docs/changelog-pending/I20.md $'### Fixed\n\n- Twenty (#20).' "Twenty (Closes #20)"
+# the next release has a renamed shape (with its alias) and a new one (SHAPE-004)
+git checkout -q -b shapes2 origin/main
+git mv "$SHAPES/it/net/switch.toml" "$SHAPES/it/net/switch-24.toml"
+printf 'aliases = ["it/net/switch"]\n' >> "$SHAPES/it/net/switch-24.toml"
+printf 'x\n' > "$SHAPES/it/net/router.toml"
+git add -A && git commit -q -m "Shapes (Refs #1)" && git checkout -q main
+bash scripts/land.sh shapes2 >/dev/null 2>&1 || echo "setup: landing shapes2 failed"
+full_pass
+OUT=$(bash scripts/make-release.sh --dry-run patch 2>&1)
+check "shape_004: a dry run says how many ids would be added and adds none" 'printf "%s" "$OUT" | grep -Fq "released shape ids: 2 would be added" && [ "$(git show "origin/main:$IDS" | grep -c ^it/)" = 1 ] && [ -z "$(git status --porcelain --untracked-files=no)" ]'
 git checkout -q -b racer origin/main
 mkdir -p docs/changelog-pending && printf '### Fixed\n\n- Twelve (#12).\n' > docs/changelog-pending/I12.md
 git add -A && git commit -q -m "Twelve (Closes #12)" && git checkout -q main
@@ -401,9 +506,15 @@ GH_HOOK="$TMP/hook-racer" expect "a release holds the landing lock until its tag
 i=0; while [ ! -f "$TMP/racer.rc" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 check "the landing that came meanwhile waited and then landed" 'grep -Fq "waiting" "$TMP/racer.out" && [ "$(cat "$TMP/racer.rc")" = 0 ] && git fetch -q origin && git show origin/main:docs/changelog-pending/I12.md >/dev/null'
 check "it landed after the tag, not inside it" 'remote_tag v0.4.1 && git merge-base --is-ancestor "v0.4.1^{commit}" origin/main && [ "$(git rev-parse "v0.4.1^{commit}")" != "$(git rev-parse origin/main)" ] && ! git cat-file -e "v0.4.1^{commit}:docs/changelog-pending/I12.md" 2>/dev/null'
+# the break: write the ids of the files alone (without the listed ones) in released-shape-ids.sh
+check "shape_004: the second release adds the new ids and keeps the one that became an alias" '[ "$(git show "v0.4.1:$IDS")" = "$(printf "# head\n# released with: 0.4.1\nit/net/router\nit/net/switch\nit/net/switch-24")" ]'
 git worktree add -q --detach "$TMP/chk" v0.4.1
 check "the tagged release passes the release check" '(cd "$TMP/chk" && sh .github/check-release.sh 0.4.1 >/dev/null 2>&1)'
 git worktree remove --force "$TMP/chk"
+
+# what landed after the tagged release was not tested: it needs its own full check (FORGE-042)
+expect "forge_042: a tag of a main with untested changes is refused" 1 "docs/changelog-pending/I12.md changed since the tested commit" make-release.sh patch
+full_pass
 
 # a push by hand that bypasses the lock lands in the release; the check refuses to tag it
 cat > "$TMP/hook-hand" <<HOOK
@@ -425,9 +536,28 @@ git rm -q docs/changelog-pending/I13.md
 awk '{ print } /^## \[0.4.2\]/ { print ""; print "### Fixed"; print ""; print "- Thirteen (#13)." }' CHANGELOG.md > CHANGELOG.md.new && mv CHANGELOG.md.new CHANGELOG.md
 git add -A && git commit -q -m "Thirteen in the notes (Refs #13)" && git checkout -q main
 bash scripts/land.sh fix13 >/dev/null 2>&1 || echo "setup: landing fix13 failed"
+full_pass
 expect "a dry run of the rerun says it tags main" 0 "on origin/main already" make-release.sh --dry-run 0.4.2
 expect "the same version again tags the landed main" 0 "pushed the tag to origin" make-release.sh 0.4.2
 check "the recovery tag points at main and passes" 'remote_tag v0.4.2 && [ "$(git rev-parse "v0.4.2^{commit}")" = "$(git rev-parse origin/main)" ]'
+
+# a list that lost a released id stops the release, with nothing changed or tagged (SHAPE-004)
+git checkout -q -b loses origin/main
+sed -i '/^it\/net\/switch$/d' "$IDS"
+mkdir -p docs/changelog-pending
+printf '### Fixed\n\n- A lost id (#36).\n' > docs/changelog-pending/I36.md
+git add -A && git commit -q -m "Lose an id (Refs #1)" && git checkout -q main
+bash scripts/land.sh loses >/dev/null 2>&1 || echo "setup: landing loses failed"
+full_pass
+LOST_MAIN=$(git rev-parse origin/main)
+# the break: take `check_lost` out of `gather` in released-shape-ids.sh
+expect "shape_004: a release with a lost id is refused and names it" 1 "it/net/switch" make-release.sh patch
+check "shape_004: ...with nothing landed or tagged" '! remote_tag v0.4.3 && git fetch -q origin && [ "$(git rev-parse origin/main)" = "$LOST_MAIN" ] && ! git rev-parse -q --verify refs/heads/release/v0.4.3 >/dev/null && ! git worktree list | grep -Fq release/worktree'
+git checkout -q -b finds origin/main
+git show "v0.4.2:$IDS" > "$IDS"
+git add -A && git commit -q -m "The id again (Refs #1)" && git checkout -q main
+bash scripts/land.sh finds >/dev/null 2>&1 || echo "setup: landing finds failed"
+full_pass
 
 # the performance step of later releases (BUILD-034)
 land perf1 docs/changelog-pending/I30.md $'### Fixed\n\n- Thirty (#30).'
@@ -547,6 +677,15 @@ land pend45 docs/changelog-pending/I45.md $'### Fixed\n\n- Forty-five (#45).'
 LAND_REPORT_CMD='printf "report of the tree\n" > docs/loc-report.md' expect "dev_045: a check tag lands with the report commit on top" 0 "pushed the tag to origin" make-tag.sh --issue 77 patch
 TAG45="v$(version_on_main)"
 check "dev_045: the tag is on the report commit, the tip of origin/main, which sits on the merge of the bump" 'git fetch -q origin && git log -1 --format=%s origin/main | grep -Fq "no-issue: lines-of-code report for release/v" && [ "$(git rev-parse "$TAG45^{commit}")" = "$(git rev-parse origin/main)" ] && [ "$(git rev-list --parents -1 origin/main^ | wc -w)" = 3 ] && git show "$TAG45:docs/loc-report.md" | grep -Fq "report of the tree"'
+
+# #1837: a long list of commits after the merge of the bump must not end the script before the tag (made by the report command,
+# which runs on the merge; 3000 names are far more than a pipe holds)
+# the break: pipe `git rev-list` into `head -n 1` again where release-lib.sh looks for the tip
+land pend46 docs/changelog-pending/I46.md $'### Fixed\n\n- Forty-six (#46).'
+LAND_REPORT_CMD='c=$(git rev-parse HEAD); t=$(git rev-parse "HEAD^{tree}"); i=0; while [ $i -lt 3000 ]; do c=$(git commit-tree "$t" -p "$c" -m x); i=$((i + 1)); done; git update-ref HEAD "$c"' expect "forge_013: a long list of commits after the bump does not stop the tag" 0 "pushed the tag to origin" make-tag.sh --issue 77 patch
+TAG46="v$(version_on_main)"
+check "forge_013: ...and the tag is on the merge of the bump" 'remote_tag "$TAG46" && [ "$(git rev-list --count "$TAG46..origin/main")" = 3000 ]'
+git checkout -q main && git merge -q --ff-only origin/main
 
 # spec: BUILD-049: an extension that changed since the last release needs a higher manifest version (#620). The last
 # release is a local tag on a commit that has the extension; only dry runs follow, which stop at the check

@@ -10,6 +10,7 @@ use super::store::Store;
 #[cfg(test)]
 use super::store::{Installed, Outcome, Staged};
 use super::target::Target;
+use crate::extension::texts;
 use crate::update::kind::Os;
 use shale_source_protocol::Manifest;
 use std::path::PathBuf;
@@ -111,6 +112,10 @@ pub trait Installer {
     /// `shale-source-<id>.toml` next to it (EXT-106, so what it may do and its account schema are known before it runs); none
     /// for an add-on that is not installed, or a shipped helper without a readable manifest of its own id.
     fn manifest(&self, id: &str) -> Option<Manifest>;
+    /// [`Installer::manifest`] with its labels in English, for a manifest with texts of its own; none else (LANG-028).
+    fn english_manifest(&self, _id: &str) -> Option<Manifest> {
+        None
+    }
 }
 
 /// The helpers `shale-source-<id>` in one folder, built from the same tag as the app and so at Shale's own version
@@ -149,9 +154,19 @@ impl Shipping {
 
     /// The manifest beside the helper of `id` (EXT-106): it must be a manifest, and of this add-on.
     fn manifest(&self, id: &str) -> Option<Manifest> {
+        let (text, package) = self.manifest_text(id)?;
+        texts::read_manifest(&text, &package).ok().filter(|m| m.id == id)
+    }
+
+    fn english_manifest(&self, id: &str) -> Option<Manifest> {
+        let (text, package) = self.manifest_text(id)?;
+        texts::english_manifest(&text, &package).filter(|m| m.id == id)
+    }
+
+    fn manifest_text(&self, id: &str) -> Option<(String, texts::Package)> {
         self.helper(id)?;
         let text = crate::fsutil::read_small_to_string(self.dir.join(shipped_manifest_name(id)), MAX_MANIFEST)?;
-        toml::from_str::<Manifest>(&text).ok().filter(|m| m.id == id)
+        Some((text, texts::Package::shipped(self.dir.clone(), id)))
     }
 }
 
@@ -216,6 +231,13 @@ impl Installer for InAppInstaller {
         }
         self.store.manifest_of(id)
     }
+
+    fn english_manifest(&self, id: &str) -> Option<Manifest> {
+        if self.ships(id) {
+            return self.shipping.english_manifest(id);
+        }
+        self.store.english_manifest_of(id)
+    }
 }
 
 /// A build that ships all its helpers in one folder: refuses installs.
@@ -269,6 +291,10 @@ impl Installer for BundledInstaller {
 
     fn manifest(&self, id: &str) -> Option<Manifest> {
         self.shipping.manifest(id)
+    }
+
+    fn english_manifest(&self, id: &str) -> Option<Manifest> {
+        self.shipping.english_manifest(id)
     }
 }
 

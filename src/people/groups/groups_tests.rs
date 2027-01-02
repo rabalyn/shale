@@ -144,6 +144,16 @@ fn ppl_041_the_link_is_one_line_and_the_people_are_a_group_block_in_the_order_of
     assert_eq!((found.len(), found[0].group.as_str(), found[0].items.len()), (1, "Team B", 1));
 }
 
+// spec: PPL-080
+#[test]
+fn ppl_080_the_block_with_tick_boxes_has_an_open_box_for_every_member_and_an_empty_group_only_its_head() {
+    // the break: in `insert::text` pass `false` to `block::render` for `How::Boxes`
+    let (v, _d) = vault("boxes", &[("Adressbuch/Empty.md", "---\ntype: group\nmembers: []\n---\n")]);
+    let books = books();
+    assert_eq!(insert::for_group(&v, &books, &p("Team A"), None, How::Boxes).as_deref(), Some("> [!group] [[Team A]]\n> - [ ] [[Ben]]\n> - [ ] [[Anna]]"));
+    assert_eq!(insert::for_group(&v, &books, &p("Empty"), None, How::Boxes).as_deref(), Some("> [!group] [[Empty]]"));
+}
+
 const NOTE: &str = "# Meeting\n\n> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]\n\nAfter the block.\n";
 
 // spec: PPL-042
@@ -898,4 +908,16 @@ fn ppl_072_an_added_line_keeps_the_name_the_group_writes() {
     let c = Change { added: vec![p("261212_Anna")], ..change("Hand") };
     let plans = update::plan(&v, &books(), std::slice::from_ref(&c));
     assert_eq!(plans[0].links[&p("261212_Anna")], "[[261212_Anna|Anna]]");
+}
+
+// spec: PPL-041
+#[test]
+fn ppl_041_groups_of_one_name_are_told_apart_by_their_book_then_by_their_path() {
+    // the break: in `labelled` let `shared` answer false
+    let team = "---\ntype: group\n---\n";
+    let (v, _d) = vault("same-name", &[("Work/Team A.md", team), ("Work/Sub/Team A.md", team)]);
+    let books = vec![BOOK.to_string(), "Work".to_string()];
+    let named = vec![(BOOK.to_string(), "Home".to_string()), ("Work".to_string(), "Office".to_string())];
+    let labels: Vec<String> = model::labelled(&v, &books, &named).into_iter().map(|(_, label)| label).collect();
+    assert_eq!(labels, ["Team A (Home)", "Team A (Work/Sub/Team A.md)", "Team A (Work/Team A.md)", "Team B"]);
 }

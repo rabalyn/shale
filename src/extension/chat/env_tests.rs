@@ -45,13 +45,13 @@ mod headless;
 use headless::HeadlessBrowser;
 
 /// How long a sign-in through the real pages may take (a guard against a hang).
-const SIGN_IN: Duration = Duration::from_secs(120);
+const SIGN_IN: Duration = test_dir::HANG_GUARD;
 /// The rounds of the window's frame that `listen` counts for a second: each waits for the next event for a tenth of a second at most (a bound for a round in which
 /// nothing comes, which is what a test that looks at what did not happen is about, never a measure).
 const ROUNDS_A_SECOND: u64 = 10;
 const QUIET: Duration = Duration::from_millis(100);
 /// How long a round waits for the next event when the test waits for something: the guard against a hang, the same two minutes as the tests'.
-const GUARD: Duration = Duration::from_secs(120);
+const GUARD: Duration = test_dir::HANG_GUARD;
 
 /// Starts the helper the way the app does on Linux: a child process behind the broker, in the sandbox.
 struct Brokered {
@@ -335,11 +335,11 @@ impl Signed {
         panic!("the sign-out did not end in {SIGN_IN:?}");
     }
 
-    /// Take in the chat's updates until `done` says so (panics after two minutes, with what the chat said).
+    /// Take in the chat's updates until `done` says so (panics at the guard against a hang, with what the chat said).
     fn watch(&mut self, w: &mut Watch, what: &str, mut done: impl FnMut(&Watch) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         while !done(w) {
-            assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; info: {:?}", w.errors, w.info);
+            assert!(Instant::now() < deadline, "waited too long for {what}; errors: {:?}; info: {:?}", w.errors, w.info);
             self.step(w);
         }
     }
@@ -656,15 +656,15 @@ impl Archive {
 }
 
 impl Signed {
-    /// Run the archive's rounds, taking in the chat's updates between them, until `done` says so (two minutes at most).
+    /// Run the archive's rounds, taking in the chat's updates between them, until `done` says so (at most the guard against a hang).
     fn drive(&mut self, w: &mut Watch, a: &mut Archive, what: &str, mut done: impl FnMut(&Archive, &Watch) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         loop {
             a.pump(self, w);
             if done(a, w) {
                 return;
             }
-            assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; notes:\n{}", w.errors, a.text());
+            assert!(Instant::now() < deadline, "waited too long for {what}; errors: {:?}; notes:\n{}", w.errors, a.text());
             self.step(w);
         }
     }
@@ -720,11 +720,11 @@ impl Duo {
         self.signed.assert_no_failure();
     }
 
-    /// Updates until `done` says so (two minutes at most).
+    /// Updates until `done` says so (at most the guard against a hang).
     fn until(&mut self, what: &str, mut done: impl FnMut(&Watch, &Watch) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         while !done(&self.wa, &self.wb) {
-            assert!(Instant::now() < deadline, "waited two minutes for {what}; alice: {:?} {:?}; bob: {:?} {:?}", self.wa.errors, self.wa.info, self.wb.errors, self.wb.info);
+            assert!(Instant::now() < deadline, "waited too long for {what}; alice: {:?} {:?}; bob: {:?} {:?}", self.wa.errors, self.wa.info, self.wb.errors, self.wb.info);
             self.step();
         }
     }
@@ -771,13 +771,13 @@ fn message_bodies(events: &[crate::chat::EventItem]) -> Vec<String> {
 impl Duo {
     /// Run the archive's rounds of Alice's account, taking in the updates of both accounts between them, until `done` says so.
     fn drive(&mut self, a: &mut Archive, what: &str, mut done: impl FnMut(&Archive, &Watch) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         loop {
             a.pump(&mut self.signed, &self.wa);
             if done(a, &self.wa) {
                 return;
             }
-            assert!(Instant::now() < deadline, "waited two minutes for {what}; alice: {:?}; notes:\n{}", self.wa.errors, a.text());
+            assert!(Instant::now() < deadline, "waited too long for {what}; alice: {:?}; notes:\n{}", self.wa.errors, a.text());
             self.step();
         }
     }
@@ -935,7 +935,7 @@ fn matrix_env_archive_an_edit_and_a_deletion_of_a_message_no_timeline_holds_reac
     let anchors = std::sync::Arc::new(crate::chat::archive::index::Index::read(&archive.vault).archive_anchors(&archive.entry.user_id));
     // (the look is asked for here, not by the archive's rounds: the edit was told by the sync as well, so it is tried until the server bundles it)
     let looked = w.answers.len();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + test_dir::HANG_GUARD;
     let found = loop {
         signed.chat(&alice.id, ChatCommand::ArchiveCatchUp { room: room.clone(), anchors: anchors.clone(), limit: 300 });
         let before = w.answers.len();

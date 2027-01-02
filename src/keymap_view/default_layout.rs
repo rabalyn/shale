@@ -620,7 +620,7 @@ mod tests {
         let t0 = Instant::now();
         let mut f = Follower::with_job(Layout::German, job);
         assert_eq!(f.poll_async(t0), Layout::German, "the poll does not wait for the answer");
-        let thread = started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let thread = started_rx.recv_timeout(test_dir::HANG_GUARD).unwrap();
         assert_ne!(thread, std::thread::current().id(), "asked on a thread of its own");
         // while the question runs, no second one is started and the layout stays
         assert_eq!(f.poll_async(t0 + Duration::from_secs(2)), Layout::German);
@@ -653,7 +653,7 @@ mod tests {
         let mut ask = |n: u32| {
             let now = t0 + FOLLOW_EVERY * n;
             f.poll_async(now);
-            let guard = Instant::now() + Duration::from_secs(60);
+            let guard = Instant::now() + test_dir::HANG_GUARD;
             while f.asking.busy.load(Ordering::Acquire) {
                 assert!(Instant::now() < guard, "question {n} never ended");
                 std::thread::sleep(Duration::from_millis(1));

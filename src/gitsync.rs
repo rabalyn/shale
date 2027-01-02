@@ -63,6 +63,8 @@ mod cycle_tests;
 #[cfg(test)]
 mod decisions_tests;
 #[cfg(test)]
+mod drives_tests;
+#[cfg(test)]
 mod env_support_tests;
 #[cfg(test)]
 mod foreign_tests;
@@ -94,6 +96,8 @@ mod purge_earlier_tests;
 mod purge_held_tests;
 #[cfg(test)]
 mod purge_lock_tests;
+#[cfg(test)]
+mod purge_loose_tests;
 #[cfg(all(test, unix))]
 mod purge_names_tests;
 #[cfg(all(test, unix))]

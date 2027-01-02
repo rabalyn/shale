@@ -78,7 +78,8 @@ impl T {
 
     /// Frames, with a rest between them, until the publish and the look at the target are over.
     fn wait(&mut self) {
-        for _ in 0..600 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             self.hl.frames(&mut self.app, 1);
             if !self.app.publishing.running() {
                 self.hl.frames(&mut self.app, 3);
@@ -108,7 +109,7 @@ fn sync_165_publishing_says_that_the_files_are_busy_and_starts_nothing_without_t
     t.app.sync.tree_wait = Some(Duration::from_millis(50));
     let lock = t.app.sync.tree.try_hold().expect("the files are free");
     t.app.toasts.clear();
-    t.app.start_publish(false);
+    t.app.start_publish(Default::default());
     assert!(!t.app.publishing.running() && t.app.publishing.confirm.is_none() && !id.exists());
     assert!(t.app.toasts.iter().any(|(m, _)| m == crate::git::history::ID_BUSY), "{:?}", t.app.toasts);
     drop(lock);
@@ -127,12 +128,12 @@ fn data_039_publishing_starts_nothing_while_the_open_notes_cannot_be_saved() {
     doc.dirty = true;
     let lock = t.app.sync.tree.try_hold().expect("the files are free");
     t.app.toasts.clear();
-    t.app.start_publish(false);
+    t.app.start_publish(Default::default());
     assert!(!t.app.publishing.running() && t.app.publishing.confirm.is_none() && t.tip().is_empty());
     assert!(t.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("flush-busy")), "{:?}", t.app.toasts);
     assert!(t.app.notes[note].dirty, "the text is still to be saved");
     drop(lock);
-    t.app.start_publish(false);
+    t.app.start_publish(Default::default());
     t.wait();
     assert!(!t.tip().is_empty(), "the site is published once the files are free: {:?}", t.app.toasts);
     assert!(!t.app.notes[note].dirty);
@@ -174,7 +175,16 @@ fn site_058_the_page_counts_the_notes_the_rules_choose_and_a_button_lists_the_sa
     assert!(!t.shows("Hidden.md"));
     // the same notes, in the same order, as the dry run of the command
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    crate::site_export::cli::export(&crate::site_export::cli::Args { data_dir: None, vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &Default::default(), &mut out, &mut err).unwrap();
+    crate::site_export::cli::export(
+        &crate::site_export::cli::Args { data_dir: None, vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true, no_notices: false },
+        &[],
+        &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()),
+        false,
+        &Default::default(),
+        &mut out,
+        &mut err,
+    )
+    .unwrap();
     let dry: Vec<String> = String::from_utf8(out).unwrap().lines().filter_map(|l| l.strip_prefix("note ")).map(|l| l.split(" -> ").next().unwrap().to_string()).collect();
     let listed: Vec<String> = t.app.publish_chosen().iter().map(|p| crate::vault::rel_to_string(p)).collect();
     assert_eq!(listed, dry);
@@ -360,7 +370,8 @@ fn site_065_cancel_stops_the_publish_and_leaves_the_target_as_it_was() {
     t.app.sync.git = gated;
     t.click("Publish");
     // the publish runs on a thread: give it time (a loaded machine takes longer than a few frames) to get to its second step
-    for _ in 0..250 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if t.shows("Writing the site…") {
             break;
         }
@@ -384,7 +395,18 @@ fn site_074_a_target_of_another_vault_asks_first_and_is_replaced_only_when_the_p
     other.file(".shale/history-id", &format!("{}\n", "9a".repeat(16)));
     let theirs = publish::publish(
         &hermetic(false),
-        &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false, side: crate::one_state::Side::Window },
+        &Request {
+            vault: &other.dir,
+            libraries: &[],
+            makers: &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()),
+            base: &other.root.join("data"),
+            device: "their pc",
+            take_over: false,
+            without_notes: false,
+            checked: false,
+            notices: true,
+            side: crate::one_state::Side::Window,
+        },
         &Cancel::default(),
         &|_| {},
     )
@@ -409,6 +431,29 @@ fn site_074_a_target_of_another_vault_asks_first_and_is_replaced_only_when_the_p
     assert!(t.shows("Published at "), "{:?}", t.hl.text);
     assert_ne!(t.tip(), theirs.commit);
     assert!(git_ok(&hermetic(false), &t.remote, &["ls-tree", "-r", "--name-only", "site"]).contains("content/a.md"));
+}
+
+// spec: SITE-109
+#[test]
+fn site_109_the_window_asks_before_a_site_without_notes_replaces_the_earlier_one() {
+    let mut t = T::new("no-notes", ON, &[("A.md", "a note\n")]);
+    t.click("Publish");
+    t.wait();
+    let first = t.tip();
+    assert!(!first.is_empty());
+    std::fs::remove_file(t.f.dir.join("A.md")).unwrap();
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("Publish a site without notes?") && t.shows("No note is chosen"), "{:?}", t.hl.text);
+    assert!(t.app.shortcuts_blocked(), "the keyboard belongs to the question");
+    t.click("Cancel");
+    assert!(!t.shows("Publish a site without notes?"));
+    assert_eq!(t.tip(), first, "nothing was pushed");
+    t.click("Publish");
+    t.wait();
+    t.click("Publish without notes");
+    t.wait();
+    assert_ne!(t.tip(), first);
 }
 
 // spec: SITE-064, SYNC-077
@@ -501,7 +546,18 @@ fn ext_393_a_stopped_publish_does_not_wait_for_a_diagram_and_leaves_the_target()
         }
         hold.hold.store(false, Ordering::SeqCst);
     });
-    let request = Request { vault: &t.f.dir, libraries: &[], base: &t.f.root.join("data"), device: "this pc", take_over: false, checked: true, side: crate::one_state::Side::Window };
+    let request = Request {
+        vault: &t.f.dir,
+        libraries: &[],
+        makers: &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()),
+        base: &t.f.root.join("data"),
+        device: "this pc",
+        take_over: false,
+        without_notes: false,
+        checked: true,
+        notices: true,
+        side: crate::one_state::Side::Window,
+    };
     // break: `publish` building with a stop of its own (`plan::build`)
     let got = publish::publish(&hermetic(false), &request, &cancel, &|_| {});
     done.store(true, Ordering::SeqCst);
@@ -509,4 +565,128 @@ fn ext_393_a_stopped_publish_does_not_wait_for_a_diagram_and_leaves_the_target()
     assert!(matches!(got, Err(publish::Failure::Cancelled)), "stopped");
     assert_eq!(source.saw_cancel.load(Ordering::SeqCst), 1, "the fetch was told to stop");
     assert!(t.tip().is_empty(), "nothing was pushed");
+}
+
+/// Whether the published site has the line of the makers.
+fn published_line(t: &T) -> bool {
+    git_ok(&hermetic(false), &t.remote, &["ls-tree", "-r", "--name-only", "site"]).contains("data/drawing_credits.json")
+}
+
+const MAKERS: &str = "Notices of manufacturers";
+
+// spec: SHAPE-113, SEC-030
+#[test]
+fn shape_113_the_box_beside_publish_holds_for_one_press_and_its_question_and_is_on_again_at_once() {
+    let drawing = crate::pdf::credits_tests::drawing();
+    let mut t = T::build("makers-box", ON, &[("A.md", "![[m.excalidraw]]\n"), ("m.excalidraw", &drawing)], false);
+    // off, and the question about the address comes between
+    t.click(MAKERS);
+    assert!(t.app.publishing.box_off);
+    t.click("Publish");
+    assert!(t.shows("Publish to this address?") && !t.app.publishing.box_off, "the box is on again at once");
+    t.click("Publish there");
+    t.wait();
+    assert!(t.shows("Published at ") && !published_line(&t), "{:?}", t.app.toasts);
+    // the next publish has it, and one without it takes it away again
+    t.click("Publish");
+    t.wait();
+    assert!(published_line(&t));
+    t.click(MAKERS);
+    t.click("Publish");
+    t.wait();
+    assert!(!published_line(&t));
+    // a choice of the publish, not a setting
+    t.app.save_config();
+    t.app.vdata.save().unwrap();
+    let kept = std::fs::read_to_string(t.f.dir.join(".shale/settings.json")).unwrap();
+    assert!(!kept.contains("notices"), "{kept}");
+}
+
+// spec: SHAPE-113
+#[test]
+fn shape_113_after_a_cancelled_question_or_a_failed_publish_the_next_press_has_the_line() {
+    let drawing = crate::pdf::credits_tests::drawing();
+    let mut t = T::build("makers-over", ON, &[("A.md", "![[m.excalidraw]]\n"), ("m.excalidraw", &drawing)], false);
+    t.click(MAKERS);
+    t.click("Publish");
+    assert!(t.shows("Publish to this address?"));
+    t.click("Cancel");
+    t.click("Publish");
+    t.click("Publish there");
+    t.wait();
+    assert!(published_line(&t), "cancelled, then pressed");
+    // without the line it is taken away, then a publish fails: its choice does not stay
+    t.click(MAKERS);
+    t.click("Publish");
+    t.wait();
+    assert!(!published_line(&t));
+    let away = t.f.root.join("away.git");
+    std::fs::rename(&t.remote, &away).unwrap();
+    t.click(MAKERS);
+    t.click("Publish");
+    t.wait();
+    assert!(t.app.publishing.last.as_ref().is_some_and(|(_, r)| r.is_err()) && !t.app.publishing.box_off);
+    std::fs::rename(&away, &t.remote).unwrap();
+    t.click("Publish");
+    t.wait();
+    assert!(published_line(&t), "failed, then pressed");
+}
+
+// spec: SHAPE-113
+#[cfg(unix)]
+#[test]
+fn shape_113_another_vault_opened_during_a_publish_has_the_box_on_and_publishes_with_the_line() {
+    let drawing = crate::pdf::credits_tests::drawing();
+    let files = [("A.md", "![[m.excalidraw]]\n"), ("m.excalidraw", &*drawing)];
+    let mut t = T::new("makers-first", ON, &files);
+    let second = Fixture::new("makers-second");
+    let target = second.root.join("remote.git");
+    std::fs::create_dir_all(&target).unwrap();
+    git_ok(&hermetic(false), &target, &["init", "--quiet", "--bare"]);
+    second.file(".shale/settings.json", &format!("{{\"version\": 1, \"publish\": {{{}}}}}", ON.replace("REMOTE", &target.to_string_lossy())));
+    for (path, text) in files {
+        second.file(path, text);
+    }
+    let mut gated = hermetic(false);
+    let gate = crate::git::hold_git(&mut gated, &t.f.root);
+    t.app.sync.git = gated;
+    t.click(MAKERS);
+    t.click("Publish");
+    assert!(t.app.publishing.running());
+    // the publish has its own copy of the gated git; opening a vault calls git on this thread, which must not wait
+    t.app.sync.git = hermetic(false);
+    t.app.open_vault(&second.dir);
+    std::fs::write(gate, "").unwrap();
+    if let Some((url, branch)) = publish::unconfirmed_target(&second.dir, &t.app.publish_base()).unwrap() {
+        publish::confirm_target(&second.dir, &t.app.publish_base(), &url, &branch).unwrap();
+    }
+    t.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING));
+    t.hl.settle(&mut t.app);
+    assert!(!t.app.publishing.box_off);
+    t.click("Publish");
+    t.wait();
+    assert!(git_ok(&hermetic(false), &target, &["ls-tree", "-r", "--name-only", "site"]).contains("data/drawing_credits.json"));
+}
+
+// spec: SHAPE-113, UX-002
+#[test]
+fn shape_113_the_box_beside_publish_is_reached_and_turned_with_the_keyboard() {
+    use eframe::egui::{Event, Key, Modifiers};
+    let mut t = T::new("makers-keys", ON, &[("A.md", "a note\n")]);
+    let press = |t: &mut T, key: Key| {
+        for pressed in [true, false] {
+            t.hl.frame(&mut t.app, vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }]);
+        }
+        t.hl.frames(&mut t.app, 3);
+    };
+    for _ in 0..200 {
+        press(&mut t, Key::Tab);
+        // by its name, not by its place: the page may scroll as the keyboard moves down it
+        if t.hl.focused_text(&mut t.app) == MAKERS {
+            press(&mut t, Key::Space);
+            assert!(t.app.publishing.box_off, "Space turns it off");
+            return;
+        }
+    }
+    panic!("Tab does not reach the box");
 }

@@ -331,7 +331,8 @@ mod tests {
         assert_eq!(look(&ctx, b), Web::Click, "and no other");
         // the address does not exist here: the fetch fails without waiting
         let mut last = look(&ctx, a);
-        for _ in 0..500 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if matches!(last, Web::Failed(_)) {
                 break;
             }
@@ -356,7 +357,8 @@ mod tests {
         std::fs::write(&file, b"\x89PNG").unwrap();
         // the worker finds the file of the cache by its name; the window never waits for it
         let mut got = look(&ctx, "https://example.invalid/d.png");
-        for _ in 0..500 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if got == Web::Ready(file.clone()) {
                 break;
             }

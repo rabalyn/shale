@@ -63,7 +63,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
         ui.set_width(ui.available_width());
         let name = vault.file(&rel).map(|f| f.display_name()).unwrap_or_default();
         let caption = format!("{name}{}", part.map(|p| format!(" › {}", p.trim())).unwrap_or_default());
-        let source = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link)));
+        let source = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(caption).color(theme::palette().link)));
         if source.on_hover_text("Open the source note").clicked() {
             *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false, at: None });
         }
@@ -74,7 +74,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
             }
             o.push(rel.clone());
         });
-        let inner = ui.push_id(("transclusion", rel.clone(), part.map(str::to_string)), |ui| show_text(ui, &shown, vault, &rel, caches, look)).inner;
+        let inner = ui.push_id(("transclusion", rel.clone(), part.map(str::to_string)), |ui| keeping_hovered_task(&ui.ctx().clone(), || show_text(ui, &shown, vault, &rel, caches, look))).inner;
         OPEN.with(|o| {
             let mut o = o.borrow_mut();
             o.pop();
@@ -82,8 +82,8 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
                 o.clear();
             }
         });
-        // an offset into the shown excerpt is none into the host: a task box is not toggled here
-        if let Some(a) = inner.filter(|a| !matches!(a, ReaderAction::ToggleTask(_))) {
+        // an offset into the shown excerpt is none into the host: a task box or a fold mark is not toggled here
+        if let Some(a) = inner.and_then(|a| placed(a, |_| None)) {
             *out = Some(a);
         }
     });

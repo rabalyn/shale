@@ -106,8 +106,8 @@ struct W {
     offline: Arc<std::sync::atomic::AtomicBool>,
     /// What the last frame painted: text and its colour.
     texts: Vec<(String, Color32)>,
-    /// The letters the last frame underlined (MAIL-229).
-    underlined: Vec<String>,
+    /// The key badges the last frame drew, and where (KEY-016).
+    badges: Vec<(String, Pos2)>,
     /// Where the last frame painted each text.
     text_rects: Vec<(String, Rect)>,
     /// What was put on the clipboard last.
@@ -150,7 +150,7 @@ impl W {
         app.show_view(View::mail(), false);
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        let mut w = W { app, ctx, t: 0.0, server, dir, account, offline, texts: vec![], underlined: vec![], text_rects: vec![], copied: None, fills: vec![], size: Vec2::new(1500.0, 900.0) };
+        let mut w = W { app, ctx, t: 0.0, server, dir, account, offline, texts: vec![], badges: vec![], text_rects: vec![], copied: None, fills: vec![], size: Vec2::new(1500.0, 900.0) };
         w.until("the mail store opens", |a| a.mail.ready_store().is_some());
         w
     }
@@ -176,13 +176,14 @@ impl W {
         let mut texts = vec![];
         let mut text_rects = vec![];
         let mut fills = vec![];
-        let mut underlined = vec![];
-        fn walk(s: &Shape, out: &mut Vec<(String, Color32)>, at: &mut Vec<(String, Rect)>, fills: &mut Vec<(Rect, Color32)>, underlined: &mut Vec<String>) {
+        let mut badges = vec![];
+        fn walk(s: &Shape, out: &mut Vec<(String, Color32)>, at: &mut Vec<(String, Rect)>, fills: &mut Vec<(Rect, Color32)>, badges: &mut Vec<(String, Pos2)>) {
             match s {
-                Shape::Vec(v) => v.iter().for_each(|s| walk(s, out, at, fills, underlined)),
+                Shape::Vec(v) => v.iter().for_each(|s| walk(s, out, at, fills, badges)),
                 Shape::Text(t) => {
-                    for sec in t.galley.job.sections.iter().filter(|sec| sec.format.underline != egui::Stroke::NONE) {
-                        underlined.push(format!("{}={}", t.galley.job.text, &t.galley.job.text[sec.byte_range.start.0..sec.byte_range.end.0]));
+                    // a badge is told by its size and strong colour, as in `format_bar_ui_tests`
+                    if t.galley.job.sections.first().is_some_and(|sec| sec.format.font_id.size == crate::key_badges::FONT_SIZE && sec.format.color == crate::theme::palette().text_strong) {
+                        badges.push((t.galley.job.text.clone(), t.pos));
                     }
                     out.push((t.galley.job.text.clone(), t.galley.job.sections.first().map(|s| s.format.color).unwrap_or(Color32::WHITE)));
                     at.push((t.galley.job.text.clone(), t.visual_bounding_rect()));
@@ -192,22 +193,22 @@ impl W {
             }
         }
         for c in &out.shapes {
-            walk(&c.shape, &mut texts, &mut text_rects, &mut fills, &mut underlined);
+            walk(&c.shape, &mut texts, &mut text_rects, &mut fills, &mut badges);
         }
         self.texts = texts;
         self.text_rects = text_rects;
-        self.underlined = underlined;
+        self.badges = badges;
         self.fills = fills;
     }
 
     fn until(&mut self, what: &str, f: impl Fn(&ShaleApp) -> bool) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             self.frame(vec![]);
             if f(&self.app) {
                 return;
             }
-            assert!(start.elapsed() < Duration::from_secs(40), "timed out waiting for: {what}");
+            assert!(Instant::now() < end, "timed out waiting for: {what}");
             std::thread::sleep(Duration::from_millis(8));
         }
     }
@@ -1616,7 +1617,7 @@ fn fifty_thousand_messages_lay_out_only_the_visible_rows_and_a_steady_frame_runs
         account: MailAccount { id: "perf".into(), ..MailAccount::default() },
         offline: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         texts: vec![],
-        underlined: vec![],
+        badges: vec![],
         text_rects: vec![],
         copied: None,
         fills: vec![],
@@ -1637,7 +1638,7 @@ fn fifty_thousand_messages_lay_out_only_the_visible_rows_and_a_steady_frame_runs
         let rows = w.app.mail.visible.len();
         assert!(rows > 0, "the list draws rows");
         // 900 px of window at the row height, plus the rows egui lays out at the edges
-        assert!(rows <= (900.0 / crate::mail::view::ROW_H).ceil() as usize + 2, "a frame laid out {rows} of 50,000 rows");
+        assert!(rows <= (900.0 / crate::mail::view::row_h()).ceil() as usize + 2, "a frame laid out {rows} of 50,000 rows");
     }
     assert_eq!(w.app.mail.queries, q, "a steady frame reads nothing from the index");
     // scrolling with the keys reads at most one page per page crossed
@@ -2426,6 +2427,26 @@ impl W {
     }
 }
 
+// spec: UX-004
+#[test]
+fn ux_004_esc_in_the_from_list_of_the_compose_view_leaves_the_view_open() {
+    // the break: in `compose_view` delete `!egui::Popup::is_any_open(&ctx) &&`
+    let (mut w, _smtp) = compose_world("fromlist", 10);
+    let mut second = w.app.cfg.mail_accounts[0].clone();
+    second.id = "t-fromlist-second".into();
+    second.name = "Second".into();
+    w.app.cfg.mail_accounts.push(second);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.frame(vec![]);
+    w.click("mail:compose:from");
+    w.frame(vec![]);
+    assert!(egui::Popup::is_any_open(&w.ctx), "the list is open");
+    w.esc();
+    assert!(!egui::Popup::is_any_open(&w.ctx));
+    assert!(w.compose_open(), "the Esc of the list closes the list only");
+    assert!(w.app.mail.compose.as_ref().is_some_and(|c| c.ask.is_none()));
+}
+
 // spec: MEDIA-033
 #[test]
 fn media_033_text_naming_a_file_stays_text_in_a_mail() {
@@ -2478,9 +2499,9 @@ fn compose_with_c_complete_an_address_send_with_ctrl_enter_and_the_mail_appears_
     assert_eq!(smtp.state().received[0].rcpts, vec!["bob@x.de"]);
     w.settle_ops();
     // the queued append may not be counted yet when the wait above ends: wait for the copy on the server itself
-    let t0 = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while w.server.state().messages("Sent").len() < 2 {
-        assert!(t0.elapsed() < Duration::from_secs(20), "the copy never reached the Sent folder on the server");
+        assert!(Instant::now() < end, "the copy never reached the Sent folder on the server");
         w.frame(vec![]);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -2503,7 +2524,7 @@ fn job_031_the_mail_view_lists_a_send_with_its_account_while_it_runs_and_a_failu
     let gate = std::sync::Mutex::new(gate);
     w.app.mail.smtp_factory = Arc::new(move |_, _| {
         let _ = reached_tx.send(());
-        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(30));
+        let _ = gate.lock().unwrap().recv_timeout(test_dir::HANG_GUARD);
         Err("the SMTP server is down".to_string())
     });
     let acct = w.app.cfg.mail_accounts[0].clone();
@@ -2515,7 +2536,7 @@ fn job_031_the_mail_view_lists_a_send_with_its_account_while_it_runs_and_a_failu
     w.ctrl_enter();
     // the send starts by itself and, held at the gate, is a task with the account's name and a Cancel
     w.until("the send is on its way", |a| a.mail.busy.is_running(&key));
-    reached.recv_timeout(Duration::from_secs(30)).expect("the connector was asked");
+    reached.recv_timeout(test_dir::HANG_GUARD).expect("the connector was asked");
     let info = w.app.mail.busy.info(&key).expect("listed");
     assert_eq!(info.label, format!("Sending mail from {}…", if acct.name.is_empty() { &acct.host } else { &acct.name }));
     assert!(info.cancellable);
@@ -2746,10 +2767,10 @@ fn a_draft_is_saved_by_itself_after_a_pause_and_a_crash_leaves_it_in_drafts() {
     let mut view = crate::mail::ui::MailView::new(root);
     view.open_store();
     let cfg = w.app.cfg.clone();
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while view.notices.iter().all(|n| !n.contains("unsent draft")) {
         view.tick(&cfg, true);
-        assert!(start.elapsed() < Duration::from_secs(20), "the restored draft is announced: {:?}", view.notices);
+        assert!(Instant::now() < end, "the restored draft is announced: {:?}", view.notices);
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(view.local_drafts.len(), 1);
@@ -3438,6 +3459,15 @@ fn mail_253_enter_attaches_nothing_tab_reaches_every_button_and_esc_leaves_the_n
     }
     assert_eq!(reached.len(), 3, "reached: {reached:?}");
     assert!(compose_of(&w).draft.attachments.is_empty(), "no Tab or Enter attached anything");
+    // back to a button of the question: Esc on a widget beside the panes is not the mail's (NAV-032)
+    let on_cancel = |w: &W| w.ctx.memory(|m| m.focused()).and_then(|id| w.ctx.read_response(id)).is_some_and(|r| r.rect == w.rect("mail:compose:disk:0:cancel"));
+    for _ in 0..200 {
+        if on_cancel(&w) {
+            break;
+        }
+        w.press(Key::Tab, Modifiers::NONE);
+    }
+    assert!(on_cancel(&w), "Tab came back to the question");
     // Esc: the note is left out, the window stays
     w.esc();
     assert!(w.compose_open() && ask_names(&w).is_empty() && compose_of(&w).draft.attachments.is_empty());
@@ -4832,6 +4862,45 @@ fn the_menu_of_a_row_opens_by_key_and_is_driven_by_the_arrows_enter_and_esc() {
     assert!(w.app.mail.kbd.menu.is_none());
 }
 
+// spec: TXT-013
+#[test]
+fn txt_013_the_text_cursor_takes_the_arrows_from_the_mail_list_only_while_it_is_on() {
+    let (mut w, _smtp) = compose_world("textcursor", 30);
+    w.app.keymap.set(crate::keys::Action::TextCursor, crate::keys::Binding::parse("F7").unwrap()).unwrap();
+    let open = |w: &W| w.app.mail.open.as_ref().map(|o| o.msg.uid);
+    w.press(Key::J, Modifiers::NONE);
+    w.press(Key::Enter, Modifiers::NONE);
+    w.until("the message is read", |a| matches!(a.mail.open.as_ref().map(|o| &o.body), Some(Body::Ready(_))));
+    w.settle();
+    let first = open(&w).expect("a message is open");
+    w.press(Key::F7, Modifiers::NONE);
+    w.settle();
+    // the cursor is in the mail: Shift and an arrow select, which is copied
+    w.press(Key::ArrowRight, Modifiers::SHIFT);
+    w.copied = None;
+    w.frame(vec![Event::Copy]);
+    assert_eq!(w.copied.as_ref().map(|t| t.chars().count()), Some(1), "{:?}", w.copied);
+    w.press(Key::ArrowDown, Modifiers::NONE);
+    w.settle();
+    assert_eq!(open(&w), Some(first), "the arrows are the cursor's");
+    w.press(Key::Escape, Modifiers::NONE);
+    w.press(Key::ArrowDown, Modifiers::NONE);
+    w.settle();
+    assert_ne!(open(&w), Some(first), "without it they move in the list");
+}
+
+// spec: MAIL-068, UX-003
+#[test]
+fn mail_068_a_letter_set_for_the_menu_key_works_in_the_mail_view() {
+    let (mut w, _smtp) = compose_world("menuletter", 30);
+    w.app.keymap.set(crate::keys::Action::MAIL_MENU, crate::keys::Binding::parse("Q").unwrap()).unwrap();
+    w.press(Key::J, Modifiers::NONE);
+    w.press(Key::Q, Modifiers::NONE);
+    assert!(w.has("mail:ctx-read"), "the letter opens the menu of the row");
+    w.press(Key::Escape, Modifiers::NONE);
+    assert!(!w.has("mail:ctx-read"));
+}
+
 // spec: MAIL-069
 #[test]
 fn the_unsent_window_is_driven_from_the_keyboard() {
@@ -5384,58 +5453,122 @@ fn alt_r_a_and_f_answer_and_forward_the_open_mail() {
     assert!(!w.server.state().messages("INBOX").iter().any(|m| m.1.contains(&"\\Flagged".to_string())), "Alt+F forwards, it does not flag");
 }
 
+/// The buttons of the open mail: the record name of each (Close has none) and the action whose key it shows.
+const MAIL_BUTTONS: [(&str, crate::keys::Action); 9] = {
+    use crate::keys::Action as A;
+    [
+        ("mail:import", A::MAIL_BTN_IMPORT),
+        ("Close", A::MAIL_BTN_CLOSE),
+        ("mail:reply", A::MAIL_BTN_REPLY),
+        ("mail:reply-all", A::MAIL_BTN_REPLY_ALL),
+        ("mail:forward", A::MAIL_BTN_FORWARD),
+        ("mail:read-toggle", A::MAIL_BTN_READ),
+        ("mail:flag-toggle", A::MAIL_BTN_FLAG),
+        ("mail:move", A::MAIL_BTN_MOVE),
+        ("mail:delete", A::MAIL_BTN_DELETE),
+    ]
+};
+
+/// The badges drawn on the button `key` of the open mail.
+fn badges_at(w: &W, key: &str) -> Vec<String> {
+    let button = if key == "Close" { w.text_rects.iter().find(|(t, _)| t == "Close").expect("the Close button").1.expand(2.0) } else { w.rect(key) };
+    // the badge sits at the bottom right corner, over the edge by 2 points
+    w.badges.iter().filter(|(_, at)| button.expand(6.0).contains(*at) && at.x > button.center().x).map(|(t, _)| t.clone()).collect()
+}
+
 // spec: MAIL-229, KEY-012, KEY-016
 #[test]
-fn holding_alt_underlines_the_letter_of_each_button_and_it_follows_a_rebound_key() {
+fn holding_alt_shows_the_key_badge_of_each_button_of_the_open_mail_and_a_rebound_key_moves_it() {
     use crate::keys::{Action as KeyAction, Binding};
-    let mut w = inbox_with_cursor("altunderline");
+    let mut w = inbox_with_cursor("altbadges");
     w.open_mail("Lunch plans");
     w.frame(vec![]);
-    assert!(w.underlined.is_empty(), "no underline without Alt");
+    assert!(w.badges.is_empty(), "no badge without Alt: {:?}", w.badges);
     w.frame_held(vec![], Modifiers::ALT);
-    w.frame_held(vec![], Modifiers::ALT);
-    // "Mark read" has no u: no underline there until the button says "Mark unread"
-    assert!(!w.underlined.iter().any(|u| u.starts_with("Mark")), "{:?}", w.underlined);
-    alt(&mut w, Key::U, "u");
-    w.settle_ops();
-    w.frame_held(vec![], Modifiers::ALT);
-    let mut got = w.underlined.clone();
-    got.sort();
-    let want = ["Close=C", "Delete=D", "Flag=g", "Forward=F", "Import to vault=I", "Mark unread=u", "Move…=M", "Reply all=a", "Reply=R"].map(String::from);
-    for x in &want {
-        assert!(got.contains(x), "{x} is not underlined: {got:?}");
+    for (key, a) in MAIL_BUTTONS {
+        let want = w.app.keymap.alt_badge(a).expect("a default Alt key");
+        assert_eq!(badges_at(&w, key), vec![want], "{key}: {:?}", w.badges);
     }
-    // a key whose letter is not in the label: no underline; a rebound key: its letter
+    // no letter of the label needs to be the key, and a button that had no key of its own gets one
     w.app.keymap.set(KeyAction::MAIL_BTN_DELETE, Binding::parse("Alt+Q").unwrap()).unwrap();
-    w.app.keymap.set(KeyAction::MAIL_BTN_MOVE, Binding::parse("Alt+O").unwrap()).unwrap();
+    w.app.keymap.clear(KeyAction::MAIL_BTN_MOVE);
+    w.app.keymap.set(KeyAction::MAIL_COMPOSE, Binding::parse("Alt+Z").unwrap()).unwrap();
     w.frame_held(vec![], Modifiers::ALT);
-    assert!(!w.underlined.iter().any(|u| u.starts_with("Delete=")), "{:?}", w.underlined);
-    assert!(w.underlined.contains(&"Move…=o".to_string()), "{:?}", w.underlined);
-    // releasing Alt takes the underline away
+    assert_eq!(badges_at(&w, "mail:delete"), vec!["Q".to_string()]);
+    assert!(badges_at(&w, "mail:move").is_empty(), "no key, no badge");
+    assert_eq!(badges_at(&w, "mail:compose"), vec!["Z".to_string()]);
+    // over the list of folders nothing of the view shows through
+    w.press(Key::M, Modifiers::NONE);
+    assert!(w.app.mail.mover.is_some());
+    w.frame_held(vec![], Modifiers::ALT);
+    assert!(badges_at(&w, "mail:delete").is_empty(), "no badge over the list of folders: {:?}", w.badges);
+    w.esc();
+    // releasing Alt takes the badges away
     w.frame(vec![]);
-    assert!(w.underlined.is_empty());
+    assert!(w.badges.is_empty(), "{:?}", w.badges);
+}
+
+// spec: KEY-016, MAIL-229
+#[test]
+fn key_016_no_badge_of_the_open_mail_covers_another_button_or_word_where_the_buttons_wrap() {
+    let mut w = inbox_with_cursor("altplace");
+    w.resize(SMALL);
+    w.app.mail.pane = Pane::List;
+    w.open_mail("Lunch plans");
+    w.press(Key::L, Modifiers::COMMAND);
+    w.rest();
+    w.frame(vec![]);
+    // (an empty text has no place, and its NaN equals nothing; the ink of a comma lies some way below where its badge begins)
+    let placed = |texts: &[(String, Rect)]| texts.iter().filter(|(_, at)| at.is_finite()).cloned().collect::<Vec<_>>();
+    let plain = placed(&w.text_rects);
+    w.frame_held(vec![], Modifiers::ALT);
+    let words: Vec<(String, Rect)> = placed(&w.text_rects).iter().filter(|(t, at)| !w.badges.iter().any(|(b, pos)| b == t && at.expand(12.0).contains(*pos))).cloned().collect();
+    assert_eq!(words, plain, "Alt moves and resizes nothing");
+    let badge_fill = crate::theme::palette().bg_active;
+    let keys: Vec<&str> = MAIL_BUTTONS.iter().map(|b| b.0).chain(["mail:sync", "mail:compose", "mail:accounts"]).filter(|k| w.app.mail.rects.iter().any(|r| r.0 == *k)).collect();
+    let mut seen = 0;
+    for (text, pos) in &w.badges {
+        let Some(&(badge, _)) = w.fills.iter().find(|(r, c)| *c == badge_fill && r.width() < 40.0 && r.height() < 24.0 && r.contains(*pos + Vec2::splat(1.0))) else { continue };
+        // its own button: the one that holds its middle; badges outside the mail view (the ribbon) have none
+        let Some(own) = keys.iter().copied().find(|k| w.rect(k).contains(badge.center())) else { continue };
+        seen += 1;
+        let meets = |r: Rect| badge.shrink(0.5).intersects(r);
+        for other in keys.iter().filter(|k| **k != own) {
+            assert!(!meets(w.rect(other)), "the badge {text} of {own} covers {other}");
+        }
+        for (word, at) in &words {
+            let own_word = w.rect(own).contains(at.center());
+            // a button at the edge of the pane has no room: its badge may move back over its word
+            let room = w.rect(own).right() + 8.0 <= w.rect("mail:pane:message").right();
+            if !own_word || (room && badge.width() <= 13.5) {
+                assert!(!meets(*at), "the badge {text} of {own} covers {word:?}: {badge:?} {at:?}");
+            }
+        }
+    }
+    assert!(seen >= 5, "{seen} badges: {:?}", w.badges);
 }
 
 // spec: MAIL-229, KEY-019, KEY-015
 #[test]
-fn on_macos_the_alt_keys_of_the_open_mail_do_nothing_and_underline_nothing_until_one_is_bound() {
+fn on_macos_the_alt_keys_of_the_open_mail_do_nothing_and_show_no_badge_until_one_is_bound() {
     use crate::keys::{Action as KeyAction, Binding, Keymap};
     let mut w = inbox_with_cursor("altmac");
     w.app.keymap = Keymap::from_overrides_for(&w.app.cfg.keybindings, true);
     w.open_mail("Lunch plans");
     w.frame(vec![]);
     w.frame_held(vec![], Modifiers::ALT);
-    w.frame_held(vec![], Modifiers::ALT);
-    assert!(w.underlined.is_empty(), "no key, no underline: {:?}", w.underlined);
+    for (key, _) in MAIL_BUTTONS {
+        assert!(badges_at(&w, key).is_empty(), "no key, no badge at {key}: {:?}", w.badges);
+    }
     alt(&mut w, Key::D, "d");
     w.settle_ops();
     assert_eq!(w.server_uids("INBOX"), vec![1, 2, 3], "Option+D is no delete key on a Mac");
     alt(&mut w, Key::C, "c");
     assert!(w.app.mail.open.is_some(), "Option+C does not close the mail");
-    // bound by hand, the key works and its letter is underlined
+    // bound by hand, the key works and has its badge
     w.app.keymap.set(KeyAction::MAIL_BTN_DELETE, Binding::parse("Alt+D").unwrap()).unwrap();
     w.frame_held(vec![], Modifiers::ALT);
-    assert!(w.underlined.contains(&"Delete=D".to_string()), "{:?}", w.underlined);
+    assert_eq!(badges_at(&w, "mail:delete"), vec!["D".to_string()]);
     alt(&mut w, Key::D, "d");
     w.settle_ops();
     assert_eq!(w.server_uids("INBOX"), vec![1, 3], "the bound key deletes");
@@ -5585,9 +5718,9 @@ fn perf_024_a_mail_that_arrives_in_the_watched_folder_wakes_the_window_with_no_f
     });
     // no frame runs from here until the thread of the watching has asked for one
     w.server.state().add_message("INBOX", dated("Just arrived", "Eve <eve@x.de>", "hello", 20), NOW);
-    let t0 = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while wakes.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-        assert!(t0.elapsed() < Duration::from_secs(30), "the watching never woke the window");
+        assert!(Instant::now() < end, "the watching never woke the window");
         std::thread::sleep(Duration::from_millis(5));
     }
     // the frames that follow are the window's own: the list is read again while the view is busy
@@ -6550,4 +6683,454 @@ fn dev_240_no_layout_faults_in_the_mail_view_with_an_account() {
         look.frame("mail with an account", &wide, &w.ctx, &out, screen, sideways);
     }
     look.finish();
+}
+
+// ------------------------------------------------------------ keys typed while the mail to answer is read (MAIL-264)
+
+/// The mail to answer is not read until the test lets it go.
+fn hold_read(w: &mut W) -> std::sync::mpsc::Sender<Result<(), String>> {
+    let (open, gate) = std::sync::mpsc::channel();
+    w.app.mail.read_gate = Some(Arc::new(std::sync::Mutex::new(gate)));
+    open
+}
+
+/// A world with the invoice open, whose answer is held back.
+fn answer_world(tag: &str) -> (W, FakeSmtp, std::sync::mpsc::Sender<Result<(), String>>) {
+    let (mut w, smtp) = compose_world(tag, 10);
+    w.open_mail("Invoice 2026");
+    let open = hold_read(&mut w);
+    (w, smtp, open)
+}
+
+/// The Inbox on the server: every message with its flags.
+fn inbox_on_server(w: &W) -> Vec<(u32, Vec<String>)> {
+    w.server_uids("INBOX").into_iter().map(|uid| (uid, w.server_flags("INBOX", uid))).collect()
+}
+
+fn typed(key: Key, text: &str) -> [Event; 2] {
+    [Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }, Event::Text(text.into())]
+}
+
+/// Nothing was done to a message: not deleted, flagged, marked or moved.
+fn assert_untouched(w: &mut W, before: &[(u32, Vec<String>)]) {
+    assert!(w.pending_is_empty(), "an action on a message is waiting to be sent");
+    assert!(w.app.mail.mover.is_none(), "the move window opened");
+    assert_eq!(inbox_on_server(w), before);
+    assert!(w.subjects().contains(&"Invoice 2026".to_string()));
+}
+
+// spec: MAIL-264
+// the break: in `handle_keys` take the `if self.kbd.answering.is_some()` block out
+#[test]
+fn mail_264_letters_typed_while_the_answer_is_read_land_in_the_answer_and_touch_no_mail() {
+    let (mut w, _smtp, open) = answer_world("wait1");
+    let before = inbox_on_server(&w);
+    w.press(Key::R, Modifiers::NONE);
+    for (key, text) in [(Key::D, "d"), (Key::S, "s"), (Key::U, "u"), (Key::M, "m"), (Key::R, "r")] {
+        w.press_text(key, Modifiers::NONE, text);
+    }
+    assert!(!w.compose_open(), "the read is held back");
+    assert_untouched(&mut w, &before);
+    for _ in 0..12 {
+        w.frame(vec![]);
+    }
+    assert!(w.texts.iter().any(|t| t.0 == "Opening the answer… Esc cancels."), "a long wait is said");
+    open.send(Ok(())).unwrap();
+    w.until("the text is in the answer", |a| a.mail.compose.as_ref().is_some_and(|c| c.draft.body.contains("dsumr\n-- \n")));
+    let body = w.compose_field("body");
+    assert!(body.find("> Please pay the invoice").unwrap() < body.find("dsumr").unwrap(), "{body}");
+    assert_untouched(&mut w, &before);
+}
+
+// spec: MAIL-264
+// the break: in `handle_keys` take the `if self.kbd.answering.is_some()` block out
+#[test]
+fn mail_264_a_letter_in_the_same_frame_as_the_reply_key_lands_in_the_answer() {
+    let (mut w, _smtp, open) = answer_world("wait2");
+    let before = inbox_on_server(&w);
+    w.frame([typed(Key::R, "r"), typed(Key::D, "d")].concat());
+    w.frame(vec![]);
+    assert_untouched(&mut w, &before);
+    open.send(Ok(())).unwrap();
+    w.until("the letter is in the answer", |a| a.mail.compose.as_ref().is_some_and(|c| c.draft.body.contains("d\n-- \n")));
+    assert_untouched(&mut w, &before);
+}
+
+// spec: MAIL-264
+// the break: in the mail entry of `view_sources/builtin.rs` leave `answering` out of `main_keys`: Space b shows the boards
+#[test]
+fn mail_264_spaces_typed_while_the_answer_is_read_are_text_and_start_no_sequence() {
+    let (mut w, _smtp, open) = answer_world("wait-space");
+    let before = inbox_on_server(&w);
+    assert!(w.app.vault.is_some(), "without a vault no sequence is read");
+    w.press(Key::R, Modifiers::NONE);
+    for (key, text) in [(Key::A, "a"), (Key::Space, " "), (Key::C, "c"), (Key::Space, " "), (Key::B, "b"), (Key::Space, " "), (Key::F, "f"), (Key::F, "f")] {
+        w.press_text(key, Modifiers::NONE, text);
+    }
+    assert!(w.app.modal.is_none(), "Space f f opens the picker");
+    open.send(Ok(())).unwrap();
+    w.until("the text is in the answer", |a| a.mail.compose.as_ref().is_some_and(|c| c.draft.body.contains("a c b ff\n-- \n")));
+    assert_untouched(&mut w, &before);
+}
+
+// spec: MAIL-264, KEY-092
+// the break: empty the body of `typed_ahead::end_frame`: the letter and the Esc wait for a focus that does not come back
+#[test]
+fn key_092_esc_right_after_the_answer_opened_keeps_what_was_typed_and_asks() {
+    let (mut w, _smtp, open) = answer_world("wait6");
+    let before = inbox_on_server(&w);
+    w.press(Key::R, Modifiers::NONE);
+    w.press_text(Key::D, Modifiers::NONE, "d");
+    open.send(Ok(())).unwrap();
+    w.until("the answer opens", |a| a.mail.compose.is_some());
+    w.esc();
+    for _ in 0..4 {
+        w.frame(vec![]);
+    }
+    assert!(w.compose_field("body").contains("d\n-- \n"), "{}", w.compose_field("body"));
+    let ask = &w.app.mail.compose.as_ref().unwrap().ask;
+    assert!(matches!(ask, Some(crate::mail::compose_ui::Ask::Close)), "the person is asked whether to keep the draft");
+    assert_untouched(&mut w, &before);
+}
+
+// spec: MAIL-061
+// the break: let `esc_left_a_field` say false: egui has taken the focus from the field when the letters are read, so `d` deletes
+#[test]
+fn mail_061_letters_typed_into_the_search_field_right_before_esc_act_on_no_mail() {
+    let mut w = inbox_with_cursor("search-esc");
+    let before = inbox_on_server(&w);
+    let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    let up = |key| Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+    w.click("mail:search");
+    assert!(w.ctx.text_edit_focused());
+    let [d, d_text] = typed(Key::D, "d");
+    let [s, s_text] = typed(Key::S, "s");
+    w.frame(vec![d.clone(), d_text.clone(), up(Key::D), s, s_text, up(Key::S), d.clone(), d_text.clone(), esc.clone()]);
+    w.frame(vec![]);
+    assert!(!w.ctx.text_edit_focused(), "Esc leaves the field");
+    assert_untouched(&mut w, &before);
+    // what is pressed after the Esc is for the mails
+    w.click("mail:search");
+    w.frame(vec![esc, d, d_text]);
+    w.settle_ops();
+    assert_eq!(inbox_on_server(&w).len(), before.len() - 1, "d after the Esc deletes");
+}
+
+// spec: MAIL-061, NAV-032
+// the break: in `handle_keys` take the `if self.kbd.elsewhere` return out
+#[test]
+fn mail_061_keys_do_nothing_to_mails_in_a_pane_without_the_focus() {
+    let mut w = inbox_with_cursor("pane-keys");
+    let before = inbox_on_server(&w);
+    w.app.open_in_split_right(View::calendar());
+    w.settle();
+    let letters = [(Key::D, "d"), (Key::U, "u"), (Key::S, "s"), (Key::F, "f"), (Key::X, "x"), (Key::D, "d"), (Key::M, "m"), (Key::I, "i"), (Key::R, "r"), (Key::C, "c")];
+    let bare = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    for view in [View::calendar(), View::Boards, View::Unlinked, View::Note(PathBuf::from("Welcome.md"))] {
+        match view {
+            View::Note(rel) => {
+                w.app.open(&rel, false);
+                w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+            }
+            other => w.app.show_view(other, false),
+        }
+        w.settle();
+        // with a widget that has the keyboard the keys would not act anyway: the test would show nothing
+        assert!(w.ctx.memory(|m| m.focused()).is_none());
+        for (key, text) in letters {
+            w.frame(typed(key, text).to_vec());
+        }
+        w.frame(vec![bare(Key::Delete, Modifiers::NONE)]);
+        w.frame(vec![bare(Key::D, Modifiers::SHIFT), Event::Text("D".into())]);
+        w.settle();
+        assert!(w.app.mail.marked.is_empty() && !w.compose_open());
+        assert_untouched(&mut w, &before);
+    }
+    w.app.focus_pane(0);
+    w.settle();
+    w.frame(typed(Key::D, "d").to_vec());
+    w.settle_ops();
+    assert_eq!(inbox_on_server(&w).len(), before.len() - 1, "with its pane focused d deletes one mail");
+}
+
+// spec: MAIL-061, NAV-032
+// the break: in `handle_keys` take the `if self.kbd.elsewhere` return out: each pane acts on the key
+#[test]
+fn mail_061_mail_in_two_panes_a_key_acts_once_in_the_focused_one() {
+    let mut w = inbox_with_cursor("two-panes");
+    w.app.open_in_split_right(View::mail());
+    w.settle();
+    for pane in [1, 0] {
+        w.app.focus_pane(pane);
+        w.settle();
+        let before = inbox_on_server(&w);
+        w.frame(typed(Key::U, "u").to_vec());
+        w.settle_ops();
+        let after = inbox_on_server(&w);
+        assert_eq!(before.iter().zip(&after).filter(|(a, b)| a != b).count(), 1, "u changes the flag once: {before:?} {after:?}");
+    }
+    let before = inbox_on_server(&w);
+    w.frame(typed(Key::X, "x").to_vec());
+    w.settle();
+    assert_eq!(w.app.mail.marked.len(), 1, "one mark, shared by both panes");
+    w.app.focus_pane(1);
+    w.settle();
+    w.frame(typed(Key::D, "d").to_vec());
+    w.settle_ops();
+    assert_eq!(inbox_on_server(&w).len(), before.len() - 1, "the marked mail goes, once");
+    w.app.focus_pane(0);
+    w.settle();
+    w.frame(typed(Key::D, "d").to_vec());
+    w.settle_ops();
+    assert_eq!(inbox_on_server(&w).len(), before.len() - 2);
+}
+
+// spec: MAIL-061, NAV-032
+// the break: in `show` let every pane set `kbd.typing`: the pane drawn last forgets the field of the focused one
+#[test]
+fn mail_061_letters_and_esc_in_the_search_field_with_mail_in_two_panes() {
+    let mut w = inbox_with_cursor("two-panes-esc");
+    let before = inbox_on_server(&w);
+    w.app.open_in_split_right(View::mail());
+    w.settle();
+    let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    for pane in [0, 1] {
+        w.app.focus_pane(pane);
+        w.settle();
+        w.frame(typed(Key::Slash, "/").to_vec());
+        w.settle();
+        assert!(w.ctx.text_edit_focused(), "pane {pane}");
+        let mut events = typed(Key::D, "d").to_vec();
+        events.extend(typed(Key::S, "s"));
+        events.push(esc.clone());
+        w.frame(events);
+        w.settle();
+        assert_untouched(&mut w, &before);
+    }
+}
+
+// spec: MAIL-110, NAV-032, MAIL-061
+// the break: let `window_key` ignore `elsewhere`
+#[test]
+fn mail_110_enter_in_another_pane_moves_nothing_from_the_open_move_window() {
+    let mut w = inbox_with_cursor("pane-mover");
+    let before = inbox_on_server(&w);
+    w.frame(typed(Key::M, "m").to_vec());
+    w.settle();
+    assert!(w.app.mail.mover.is_some());
+    w.app.open_in_split_right(View::calendar());
+    w.settle();
+    let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    w.frame(vec![enter.clone()]);
+    w.settle();
+    assert!(w.pending_is_empty() && w.app.mail.mover.is_some());
+    assert_eq!(inbox_on_server(&w), before);
+    w.app.focus_pane(0);
+    w.settle();
+    w.frame(vec![enter]);
+    w.settle_ops();
+    assert_eq!(inbox_on_server(&w).len(), before.len() - 1, "with its pane focused Enter moves it");
+}
+
+// spec: MAIL-150, NAV-032
+// the break: in `compose_view` let `here` be true
+#[test]
+fn mail_150_a_mail_being_written_is_not_sent_or_closed_from_elsewhere() {
+    let (mut w, _smtp) = compose_world("pane-compose", 30);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Not yet");
+    w.write_body("Still writing.");
+    let asked = |w: &W| w.app.mail.compose.as_ref().is_none_or(|c| c.ask.is_some());
+    // the keyboard on the search box of the sidebar
+    w.app.side.left = crate::app::LeftPanel::Search;
+    w.app.search.focus = true;
+    w.settle();
+    assert_eq!(w.ctx.memory(|m| m.focused()), Some(egui::Id::unique("search-input")));
+    w.ctrl_enter();
+    w.esc();
+    assert!(w.compose_open() && !asked(&w) && w.items().is_empty());
+    // the empty search box keeps the keyboard: the file list takes its place, so that only the pane is left
+    w.app.side.left = crate::app::LeftPanel::Files;
+    w.settle();
+    // another pane
+    w.app.open_in_split_right(View::calendar());
+    w.settle();
+    w.ctrl_enter();
+    w.esc();
+    assert!(w.compose_open() && !asked(&w) && w.items().is_empty());
+    w.app.focus_pane(0);
+    w.settle();
+    w.ctrl_enter();
+    assert!(!w.compose_open(), "with its pane focused Ctrl+Enter sends");
+    assert_eq!(w.items().len(), 1);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    assert!(w.compose_open());
+    w.esc();
+    assert!(asked(&w), "and Esc closes or asks");
+}
+
+// spec: MAIL-150, NAV-032
+// the break: in `Panes::note_keyboard` take the center of `r.rect`, the whole field, not of the part that is seen
+#[test]
+fn mail_150_ctrl_enter_sends_a_mail_whose_text_is_longer_than_the_pane() {
+    let (mut w, _smtp) = compose_world("long-compose", 30);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Long");
+    w.write_body("The first line.");
+    w.app.mail.compose.as_mut().unwrap().draft.body = "A line of a long mail.\n".repeat(400);
+    w.settle();
+    let field = w.ctx.memory(|m| m.focused()).and_then(|id| w.ctx.read_response(id)).expect("the text has the keyboard");
+    assert!(field.rect.height() > 2.0 * field.interact_rect.height(), "only a part of the text is seen: {:?} {:?}", field.rect, field.interact_rect);
+    w.ctrl_enter();
+    assert!(!w.compose_open(), "Ctrl+Enter sends");
+    assert_eq!(w.items().len(), 1);
+}
+
+// spec: MAIL-264
+// the break: in `wait_key` take the `consume_key(.., Key::Escape)` block out
+#[test]
+fn mail_264_esc_gives_the_answer_up_and_the_keys_act_again() {
+    let (mut w, _smtp, open) = answer_world("wait3");
+    w.press(Key::R, Modifiers::NONE);
+    w.press(Key::D, Modifiers::NONE);
+    w.esc();
+    assert!(w.pending_is_empty());
+    open.send(Ok(())).unwrap();
+    w.until("the late read is back", |a| a.mail.reads_back == 1);
+    w.frame(vec![]);
+    assert!(!w.compose_open(), "a late answer opens nothing");
+    assert!(w.app.mail.open.is_some(), "that Esc did nothing else");
+    w.press(Key::D, Modifiers::NONE);
+    w.until("d deletes again", |a| a.mail.total == 2);
+    w.settle_ops();
+}
+
+// spec: MAIL-264
+// the break: in `answer_read` take `self.kbd.answering` only in the `Ok` arm
+#[test]
+fn mail_264_a_read_that_fails_gives_the_keys_back_and_types_nothing() {
+    let (mut w, _smtp, open) = answer_world("wait4");
+    let before = inbox_on_server(&w);
+    w.press(Key::R, Modifiers::NONE);
+    w.press(Key::D, Modifiers::NONE);
+    open.send(Err("the disk is gone".into())).unwrap();
+    w.until("the failure is said", |a| a.mail.problems.iter().any(|p| p.contains("the disk is gone")));
+    w.frame(vec![]);
+    assert!(!w.compose_open());
+    assert_untouched(&mut w, &before);
+    w.press(Key::D, Modifiers::NONE);
+    w.until("d deletes again", |a| a.mail.total == 2);
+    w.settle_ops();
+}
+
+// spec: MAIL-264
+// the break: in `hand_over` take the `typed_ahead::keep` line out
+#[test]
+fn mail_264_what_is_typed_while_a_forward_is_read_lands_in_to() {
+    let (mut w, _smtp, open) = answer_world("wait5");
+    let before = inbox_on_server(&w);
+    w.press_text(Key::F, Modifiers::SHIFT, "F");
+    w.press_text(Key::B, Modifiers::NONE, "b");
+    w.press_text(Key::O, Modifiers::NONE, "o");
+    open.send(Ok(())).unwrap();
+    w.until("the text is in To", |a| a.mail.compose.as_ref().is_some_and(|c| c.draft.to == "bo"));
+    assert_untouched(&mut w, &before);
+}
+
+// spec: KEY-091, KEY-092, MAIL-068
+// the break: in `menu_and_shortcuts` use `take_untyped` whether or not a menu is open: Delete acts before the menu is there
+#[test]
+fn key_092_delete_in_the_frame_of_the_menu_key_deletes_nothing() {
+    let (mut w, _smtp) = compose_world("menukey", 10);
+    w.open_mail("Invoice 2026");
+    let before = inbox_on_server(&w);
+    let press = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    w.frame(vec![press(Key::F10, Modifiers::SHIFT), press(Key::Delete, Modifiers::NONE)]);
+    for _ in 0..8 {
+        w.frame(vec![]);
+    }
+    assert!(w.app.mail.window_up(), "the menu is open");
+    assert_untouched(&mut w, &before);
+}
+
+// spec: KEY-092, MAIL-068
+// the break: in `menu_key::take` take the `typed_ahead::taken` call out: the j of the next frame is kept and dropped
+#[test]
+fn key_092_the_mail_menu_takes_the_keys_of_the_next_frame() {
+    let (mut w, _smtp) = compose_world("menunext", 10);
+    w.open_mail("Invoice 2026");
+    w.frame(vec![Event::Key { key: Key::F10, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::SHIFT }]);
+    w.frame(typed(Key::J, "j").to_vec());
+    assert_eq!(w.app.mail.kbd.menu.as_ref().map(|m| m.sel), Some(1));
+}
+
+// spec: KEY-091, MAIL-068
+// the break: in `slices` take the `is_repeat_of` arm out: each repeat of the held d deletes a mail
+#[test]
+fn key_091_a_held_d_of_a_stalled_frame_deletes_one_mail() {
+    let (mut w, _smtp) = compose_world("held", 10);
+    w.open_mail("Invoice 2026");
+    w.frame([typed(Key::D, "d"), typed(Key::D, "d"), typed(Key::D, "d")].concat());
+    w.until("d deletes", |a| a.mail.total == 2);
+    for _ in 0..8 {
+        w.frame(vec![]);
+    }
+    w.settle_ops();
+    assert_eq!(w.app.mail.total, 2);
+}
+
+// spec: KEY-091
+// the break: take the `typed_ahead::keep` line out of `menu_and_shortcuts`: Ctrl+P comes back before the d
+#[test]
+fn key_091_a_chord_behind_the_text_of_a_new_mail_still_comes_after_it() {
+    let (mut w, _smtp) = compose_world("chordlast", 10);
+    let chord = Event::Key { key: Key::P, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+    w.frame([typed(Key::C, "c").to_vec(), typed(Key::D, "d").to_vec(), vec![chord]].concat());
+    for _ in 0..8 {
+        w.frame(vec![]);
+    }
+    assert_eq!(w.app.mail.compose.as_ref().map(|c| c.draft.to.as_str()), Some("d"));
+    assert!(matches!(w.app.modal, Some(Modal::QuickSwitch { .. })), "Ctrl+P acted after the d");
+}
+
+// spec: MAIL-264, KEY-092
+// the break: in `hand_over` take the `menu_key::take` line out: the frame's menu key drops what was typed before it
+#[test]
+fn mail_264_a_menu_key_as_the_answer_arrives_loses_nothing_typed_before_it() {
+    let (mut w, _smtp, open) = answer_world("wait6");
+    w.press_text(Key::F, Modifiers::SHIFT, "F");
+    w.press_text(Key::B, Modifiers::NONE, "b");
+    open.send(Ok(())).unwrap();
+    let menu = |pressed| Event::Key { key: Key::F10, physical_key: None, pressed, repeat: false, modifiers: Modifiers::SHIFT };
+    // every frame has the key, so the one that hands the text over has it too
+    crate::ui_test_support::poll_until("the answer is open", || {
+        w.frame(vec![menu(true), menu(false)]);
+        w.compose_open()
+    });
+    w.until("the text is in To", |a| a.mail.compose.as_ref().is_some_and(|c| c.draft.to == "b"));
+}
+
+// spec: EDIT-511
+#[test]
+fn edit_511_ctrl_z_in_a_mail_brings_back_no_text_of_the_mail_written_before() {
+    let (mut w, _smtp) = compose_world("undo-other-mail", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:subject", "SUBJECT ONE");
+    w.typ("mail:compose:body", "TEXT ONE");
+    let first = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    let mut second = first.clone();
+    (second.id, second.subject, second.body) = ("second".into(), "Two".into(), "text two".into());
+    w.app.mail.compose = Some(crate::mail::compose_ui::Compose::from_saved(second, 0));
+    w.frame(vec![]);
+    // the break: in `compose_area` leave out `forget_undo_of_the_last`
+    for field in ["mail:compose:subject", "mail:compose:body"] {
+        w.click(field);
+        for _ in 0..3 {
+            w.press(Key::Z, Modifiers::COMMAND);
+        }
+    }
+    let draft = &w.app.mail.compose.as_ref().unwrap().draft;
+    assert_eq!((draft.subject.as_str(), draft.body.as_str()), ("Two", "text two"));
 }

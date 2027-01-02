@@ -57,13 +57,13 @@ impl W {
 
     /// Run frames until `f` holds (the drop is read in the background).
     pub(super) fn until(&mut self, what: &str, f: impl Fn(&ShaleApp) -> bool) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             self.hl.frame(&mut self.app, vec![]);
             if f(&self.app) {
                 return;
             }
-            assert!(start.elapsed() < Duration::from_secs(40), "timed out waiting for: {what}");
+            assert!(Instant::now() < end, "timed out waiting for: {what}");
             std::thread::sleep(Duration::from_millis(8));
         }
     }
@@ -448,7 +448,7 @@ fn sync_151_an_import_while_the_files_are_busy_keeps_the_dialog_and_its_choices_
     assert_eq!(d.error.as_deref(), Some(crate::i18n::tr("import-tree-busy").as_str()));
     assert_eq!((d.items.len(), d.folder.clone()), (items, folder), "its items and choices are still there");
     assert_eq!(vault_listing(&root), before, "no note, no file and no folder was made");
-    assert_eq!(w.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    assert_eq!(w.app.sync.tree.waits_here(), 0, "the window did not wait for the lock");
     drop(held);
     assert!(w.app.import_action(&mut d, crate::import::dialog::ImportAction::Import), "{:?}", d.error);
     assert!(!w.app.sync.tree.is_held(), "the lock is let go");

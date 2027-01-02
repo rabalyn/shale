@@ -78,7 +78,7 @@ fn held_lines(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(Stri
     let (mut undo, mut now_index) = (None, None);
     for (i, text) in lines {
         ui.horizontal_wrapped(|ui| {
-            let l = ui.label(RichText::new(text).size(12.5).color(pal.muted));
+            let l = ui.label(RichText::new(text).color(pal.muted));
             rects.push((format!("hold:{i}"), l.rect));
             let u = crate::clickable::pointer(ui.small_button("Undo"));
             rects.push((format!("hold-undo:{i}"), u.rect));
@@ -167,6 +167,30 @@ fn chips_now(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>,
     super::confirm_ui::chips(ui, st, b, rects);
 }
 
+/// The buttons of the formatting bar (CHAT-522): the clicked ones. The box with the keyboard shows the Alt
+/// key badge of a button that has one (KEY-016).
+fn format_buttons(ui: &mut Ui, st: &ChatState, focused: bool, rects: &mut Vec<(String, Rect)>) -> Vec<Button> {
+    let mut clicked = Vec::new();
+    ui.horizontal_wrapped(|ui| {
+        for b in Button::ALL {
+            let text = match b {
+                Button::Bold => RichText::new(b.label()).strong(),
+                Button::Italic => RichText::new(b.label()).italics(),
+                _ => RichText::new(b.label()),
+            };
+            let r = ui.add(egui::Button::new(text).small()).on_hover_text(tip(st, b));
+            if let Some(a) = b.action().filter(|_| focused) {
+                st.composer.badges.paint_text(ui, r.rect, a);
+            }
+            rects.push((b.key().into(), r.rect));
+            if r.clicked() {
+                clicked.push(b);
+            }
+        }
+    });
+    clicked
+}
+
 /// The field, its buttons and its preview of a box that is on.
 fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) -> bool {
     let chat = &b.chat;
@@ -179,12 +203,12 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         let l = if encryption == Encryption::Plain {
             ui.label(RichText::new(line).color(pal.warn)).on_hover_text(format!("The room is on {}.", server_of(&chat.room)))
         } else {
-            ui.label(RichText::new(format!("🔒 {line}")).size(12.0).color(pal.faint)).on_hover_text("End-to-end encrypted")
+            ui.label(RichText::new(format!("🔒 {line}")).color(pal.faint)).on_hover_text("End-to-end encrypted")
         };
         rects.push((if encryption == Encryption::Plain { "composer-unencrypted" } else { "composer-encrypted" }.into(), l.rect));
     }
     for (i, hint) in device_hints(trust, exclude_insecure).into_iter().enumerate() {
-        let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
+        let h = ui.label(RichText::new(hint).color(pal.faint));
         rects.push((format!("composer-device-hint:{i}"), h.rect));
     }
     let id = egui::Id::unique(("chat-composer-field", &chat.account, &chat.room, &b.thread));
@@ -202,20 +226,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
     st.composer.note_keyboard(b, focused);
     // the formatting bar (CHAT-522) and the keys of its buttons: pressed on the text before the field is drawn
     let mut pressed: Vec<Button> = if focused { std::mem::take(&mut st.composer.pending) } else { vec![] };
-    ui.horizontal_wrapped(|ui| {
-        for b in Button::ALL {
-            let text = match b {
-                Button::Bold => RichText::new(b.label()).strong(),
-                Button::Italic => RichText::new(b.label()).italics(),
-                _ => RichText::new(b.label()),
-            };
-            let r = ui.add(egui::Button::new(text).small()).on_hover_text(tip(st, b));
-            rects.push((b.key().into(), r.rect));
-            if r.clicked() {
-                pressed.push(b);
-            }
-        }
-    });
+    pressed.extend(format_buttons(ui, st, focused, rects));
     let draws = emoji::draws_in(&ctx);
     let composer = &mut st.composer;
     let draft = composer.drafts.entry(b.clone()).or_default();
@@ -307,7 +318,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         let toggle = crate::clickable::pointer(ui.checkbox(&mut preview_on, "Preview"));
         rects.push(("composer-preview-toggle".into(), toggle.rect));
         let hint = send_key.hint(cfg!(target_os = "macos"));
-        let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
+        let h = ui.label(RichText::new(hint).color(pal.faint));
         rects.push(("composer-hint".into(), h.rect));
     });
     private_line(ui, doubt.as_ref(), kept, rects);
@@ -365,10 +376,10 @@ fn paste(ctx: &egui::Context, chat: &ChatRef, takes_files: bool, messages: &mut 
 fn private_line(ui: &mut Ui, doubt: Option<&private::Doubt>, kept: usize, rects: &mut Vec<(String, Rect)>) {
     let pal = theme::palette();
     if let Some(d) = doubt {
-        let l = ui.label(RichText::new(d.words()).size(12.0).color(pal.warn));
+        let l = ui.label(RichText::new(d.words()).color(pal.warn));
         rects.push(("composer-private-doubt".into(), l.rect));
     } else if let Some(line) = private::kept_line(kept) {
-        let l = ui.label(RichText::new(line).size(12.0).color(pal.faint));
+        let l = ui.label(RichText::new(line).color(pal.faint));
         rects.push(("composer-private".into(), l.rect));
     }
 }
@@ -379,7 +390,7 @@ fn preview_box(ui: &mut Ui, text: &str, doubt: bool, b: &BoxRef, rects: &mut Vec
     let shown = if doubt { Preview::Doubt } else { preview::preview(text) };
     match shown {
         Preview::Blank | Preview::Doubt => {}
-        Preview::TooLong => drop(ui.label(RichText::new("Preview off for long text").size(12.0).color(pal.faint))),
+        Preview::TooLong => drop(ui.label(RichText::new("Preview off for long text").color(pal.faint))),
         Preview::Html(html) => {
             let frame = egui::Frame::new().fill(pal.faint_bg).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 4));
             let r = frame.show(ui, |ui| {

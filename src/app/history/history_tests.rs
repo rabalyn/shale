@@ -52,16 +52,16 @@ impl T {
 
     /// Frames until no snapshot job and no read is left (not the saves that wait for their time).
     pub(super) fn settle(&mut self) {
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         self.app.history_tick(&self.ctx);
         while !self.app.history_quiet() {
-            assert!(t.elapsed() < Duration::from_secs(30), "the history did not settle");
+            assert!(Instant::now() < end, "the history did not settle");
             std::thread::sleep(Duration::from_millis(5));
             self.app.history_tick(&self.ctx);
         }
         self.app.history_tick(&self.ctx);
         while !self.app.history_quiet() {
-            assert!(t.elapsed() < Duration::from_secs(30), "the history did not settle");
+            assert!(Instant::now() < end, "the history did not settle");
             std::thread::sleep(Duration::from_millis(5));
             self.app.history_tick(&self.ctx);
         }
@@ -188,9 +188,9 @@ fn the_sync_does_not_start_while_a_snapshot_runs() {
     t.at(2_000);
     t.app.history_tick(&t.ctx);
     assert!(!t.app.history.busy() || !t.app.sync.running());
-    let end = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.running() {
-        assert!(end.elapsed() < Duration::from_secs(30));
+        assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(10));
         t.app.sync_tick(&t.ctx);
     }
@@ -314,7 +314,7 @@ fn ppl_067_a_trash_that_the_end_of_the_program_leaves_running_removes_the_named_
     assert_eq!(named.len(), 1);
     let (open, gate) = std::sync::mpsc::channel::<()>();
     t.app.move_job.hook = Some(Box::new(move || {
-        let _ = gate.recv_timeout(Duration::from_secs(60));
+        let _ = gate.recv_timeout(test_dir::HANG_GUARD);
     }));
     t.app.start_trash(Path::new(ANNA), named);
     t.app.move_job_poll(0.0);
@@ -322,9 +322,9 @@ fn ppl_067_a_trash_that_the_end_of_the_program_leaves_running_removes_the_named_
     assert!(t.vault.join(ANNA).exists() && file.exists(), "the job has not gone on yet");
     open.send(()).unwrap();
     // the window is not asked again: the files are free once the job has ended
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.tree.try_hold().is_none() {
-        assert!(start.elapsed() < Duration::from_secs(60), "the job did not end");
+        assert!(Instant::now() < end, "the job did not end");
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!t.vault.join(ANNA).exists() && !file.exists());
@@ -1393,6 +1393,31 @@ fn an_import_that_rewrites_a_neighbour_keeps_the_unsaved_buffer_of_it_and_the_ne
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert_eq!(std::fs::read(t.vault.join("Mail").join(&copies[0])).unwrap(), Windows1252.encode_single(&fixed).unwrap(), "the edits are in the copy");
     assert_eq!(std::fs::read(t.vault.join(a_rel)).unwrap(), on_disk, "the file stays as the import wrote it");
+}
+
+// spec: DATA-044, SYNC-038
+#[test]
+fn data_044_a_version_is_not_restored_over_the_only_copy_of_a_text() {
+    let mut t = setup("restore-only-copy", false);
+    write(&t.vault, "Plain.txt", "mine\n");
+    write(&t.vault, "Lost.md", "mine\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "Plain.txt");
+    t.app.open(Path::new("Lost.md"), true);
+    for name in ["Plain.txt", "Lost.md"] {
+        std::fs::remove_file(t.vault.join(name)).unwrap();
+        t.app.vault.as_mut().unwrap().unplaced.insert(PathBuf::from(name));
+        write(&t.vault, name, "theirs\n");
+    }
+    // break: `hold_on_to_only_copy` in `history_apply_restore` and `history_apply_restore_text`
+    t.app.history_apply_restore_text(Path::new("Plain.txt"), "0000000", b"old\n");
+    t.app.history_apply_restore(Path::new("Lost.md"), "0000000", "old\n".to_string());
+    for name in ["Plain.txt", "Lost.md"] {
+        assert_eq!(std::fs::read_to_string(t.vault.join(name)).unwrap(), "theirs\n", "{name}");
+    }
+    assert_eq!(t.app.text_tabs[Path::new("Plain.txt")].doc.as_ref().unwrap().text, "mine\n");
+    assert_eq!(t.app.notes[Path::new("Lost.md")].text.as_str(), "mine\n");
 }
 
 // spec: SYNC-038, DATA-009

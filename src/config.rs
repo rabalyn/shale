@@ -411,11 +411,21 @@ pub struct TypeColour {
     pub colour: [u8; 3],
 }
 
+/// The list of shared lists the side bar showed last for one add-on, on this computer (EXT-570). All three are the ids the add-on
+/// gave; they are never read as anything else.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SideList {
+    pub addon: String,
+    pub account: String,
+    pub list: String,
+}
+
 /// The highlight presets of the formatting toolbar: neon yellow, green, cyan and magenta (EDIT-028).
 pub const DEFAULT_HIGHLIGHT_COLOURS: [[u8; 3]; 4] = [[0xFF, 0xFF, 0x00], [0x39, 0xFF, 0x14], [0x00, 0xFF, 0xFF], [0xFF, 0x00, 0xFF]];
 
-/// The settings of the interface that are not a theme or a font: the canvas and the language. Flattened into [`Config`], so
-/// the file keeps the keys `dark_canvas` and `language`.
+/// The settings of the interface that are not a theme or a font: the canvas, its cables, the language, the interface size and the
+/// list of a panel. Flattened into [`Config`], so the file keeps the keys `dark_canvas`, `language`, `cable_colours`,
+/// `cable_colours_by_kind`, `cable_hues`, `signal_tints`, `interface_size` and `shared_lists_side`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct InterfaceCfg {
@@ -423,11 +433,63 @@ pub struct InterfaceCfg {
     pub dark_canvas: bool,
     /// The language of the interface (LANG-009): `"system"` or the tag of a language (`"en"`, `"de"`, a drop-in file's).
     pub language: String,
+    /// A drawing that is opened shows its cables in colours (DRAW-056): what was last chosen.
+    pub cable_colours: bool,
+    /// ... one hue for each kind of wiring rather than each cable its own.
+    pub cable_colours_by_kind: bool,
+    /// The colours chosen for the hues of the kinds of cable (CFG-101): a table from the id of a group to a colour name or
+    /// `#rrggbb`, only for what differs from the default. A group, name or value this version does not know stays as it is.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub cable_hues: serde_json::Value,
+    /// The boxes of devices in a drawing are tinted by their place in the signal way (DRAW-057).
+    pub signal_tints: bool,
+    /// The size of the whole window in percent (CFG-099), 80 to 200; corrected when used.
+    pub interface_size: u16,
+    /// The list the side bar showed last, for each add-on with shared lists (EXT-570). It names accounts, so it is kept on
+    /// this computer and never in the vault. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub shared_lists_side: Vec<SideList>,
 }
+
+/// The interface size of a settings file that has none (CFG-099), in percent.
+pub const DEFAULT_INTERFACE_SIZE: u16 = 100;
 
 impl Default for InterfaceCfg {
     fn default() -> Self {
-        InterfaceCfg { dark_canvas: true, language: crate::i18n::SYSTEM.to_string() }
+        InterfaceCfg {
+            dark_canvas: true,
+            language: crate::i18n::SYSTEM.to_string(),
+            cable_colours: false,
+            cable_colours_by_kind: false,
+            cable_hues: serde_json::Value::Null,
+            signal_tints: true,
+            interface_size: DEFAULT_INTERFACE_SIZE,
+            shared_lists_side: Vec::new(),
+        }
+    }
+}
+
+impl InterfaceCfg {
+    /// The text chosen for the hue of the group `id`; none when nothing, or no text, is written.
+    pub fn cable_hue(&self, id: &str) -> Option<&str> {
+        self.cable_hues.get(id)?.as_str()
+    }
+
+    /// Writes `text` for the group `id`, or takes its entry out; the other entries stay, and a table with none is left out.
+    pub fn set_cable_hue(&mut self, id: &str, text: Option<String>) {
+        let mut table = match std::mem::take(&mut self.cable_hues) {
+            serde_json::Value::Object(table) => table,
+            // (what is no table stays until a colour is chosen)
+            other if text.is_none() => return self.cable_hues = other,
+            _ => Default::default(),
+        };
+        match text {
+            Some(text) => table.insert(id.to_string(), text.into()),
+            None => table.remove(id),
+        };
+        if !table.is_empty() {
+            self.cable_hues = table.into();
+        }
     }
 }
 
@@ -495,7 +557,7 @@ pub struct Config {
     pub mcp_enabled: bool,
     /// Rewrite links in other notes when a note is renamed.
     pub update_links_on_rename: bool,
-    /// How the interface looks and reads (stored flat in the file: `dark_canvas`, `language`).
+    /// How the interface looks and reads (stored flat in the file: `dark_canvas`, `language`, `interface_size`).
     #[serde(flatten)]
     pub interface: InterfaceCfg,
     /// The colour theme of the window (CFG-062).
@@ -1205,6 +1267,8 @@ impl Config {
             // ours is at the path, theirs could not be put back
             crate::fsutil::Replaced::Swapped { theirs } => out.kept.push(keep_aside(p, &theirs)),
         }
+        #[cfg(test)]
+        testing::WRITES.with(|c| c.set(c.get() + 1));
         self.base.0 = Some(text.as_bytes().to_vec());
         out.written = true;
         out.in_file = true;
@@ -1304,6 +1368,11 @@ impl Config {
 pub(crate) mod testing {
     use super::*;
 
+    thread_local! {
+        /// How often this thread's settings file was replaced, for the tests that count writes (CFG-099).
+        pub(super) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     /// Points the settings file of this test thread at `dir/shale/config.toml`, and back at the
     /// end (also when the test fails).
     pub(crate) struct TestConfig(test_dir::TestDir);
@@ -1311,8 +1380,13 @@ pub(crate) mod testing {
     impl TestConfig {
         pub(crate) fn new(tag: &str) -> TestConfig {
             let dir = test_dir::TestDir::new(&format!("config-{tag}"));
+            WRITES.with(|c| c.set(0));
             CONFIG_TEST_PATH.with(|c| *c.borrow_mut() = Some(dir.join("shale").join("config.toml")));
             TestConfig(dir)
+        }
+        /// The writes of the settings file since [`TestConfig::new`].
+        pub(crate) fn writes(&self) -> usize {
+            WRITES.with(|c| c.get())
         }
         pub(crate) fn file(&self) -> PathBuf {
             self.0.join("shale").join("config.toml")

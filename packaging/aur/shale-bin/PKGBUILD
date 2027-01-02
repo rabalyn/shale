@@ -31,8 +31,13 @@ package() {
   # the add-on helpers and their manifests next to the program (EXT-106); an older release has none
   for f in shale-source-*; do
     [ -e "$f" ] || continue
+    if [ -d "$f" ]; then
+      # the data folders of an add-on (language files, template sets): every file readable, none executable
+      find "$f" -type f | while IFS= read -r g; do install -Dm644 "$g" "${pkgdir}/usr/bin/$g"; done
+      continue
+    fi
     case "$f" in
-      *.toml) install -Dm644 "$f" "${pkgdir}/usr/bin/$f" ;;
+      *.toml | *.json | *.txt) install -Dm644 "$f" "${pkgdir}/usr/bin/$f" ;;
       *) install -Dm755 "$f" "${pkgdir}/usr/bin/$f" ;;
     esac
   done

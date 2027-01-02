@@ -217,6 +217,57 @@ fn edit_161_the_path_data_is_read_into_commands() {
     assert!(circle[0].closed && circle[0].points.len() == 4 * 8);
 }
 
+/// A number for the lines of a shape that changes with any change of a point, of the order of the points or of a closing:
+/// FNV-1a over, for each line, its count of points, whether it is closed and the bits of each coordinate.
+fn fingerprint(lines: &[crate::path_data::Poly]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut eat = |v: u32| {
+        for byte in v.to_le_bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for line in lines {
+        eat(line.points.len() as u32);
+        eat(u32::from(line.closed));
+        for (x, y) in &line.points {
+            eat(x.to_bits());
+            eat(y.to_bits());
+        }
+    }
+    hash
+}
+
+// spec: EXT-576
+#[test]
+fn ext_576_the_lines_of_every_callout_icon_are_those_of_before_the_move_point_for_point() {
+    // (type, lines, points, fingerprint), worked out by a Python copy of the reader and the cutting as they stood in
+    // `callout/icons.rs` before they moved to `path_data.rs`, with every operation rounded to f32, on the path data of
+    // that file.
+    let before: [(Kind, usize, usize, u64); 16] = [
+        (Kind::Note, 2, 7, 0x8f23_3353_5608_7eb7),
+        (Kind::Abstract, 4, 12, 0x1720_13a5_3cf8_9935),
+        (Kind::Info, 3, 36, 0x7cd0_94e4_aab7_6999),
+        (Kind::Todo, 2, 35, 0x4097_20b2_6463_5ddf),
+        (Kind::Tip, 3, 37, 0x57b6_9197_a43e_23c8),
+        (Kind::Success, 1, 3, 0x08cf_e29e_c5d1_3e66),
+        (Kind::Question, 3, 51, 0xa3a1_e377_c451_64d9),
+        (Kind::Warning, 3, 7, 0xc8ab_3874_e081_c54a),
+        (Kind::Failure, 2, 4, 0x9a6b_ec1c_63a8_93a5),
+        (Kind::Danger, 1, 6, 0x50a2_48d5_223d_a902),
+        (Kind::Bug, 8, 46, 0x51fa_f998_5d86_679e),
+        (Kind::Example, 6, 12, 0xb31d_252d_85b7_7a65),
+        (Kind::Quote, 2, 22, 0x8e44_80b9_898f_7374),
+        (Kind::Carousel, 2, 9, 0x0a42_746f_dc26_3ee2),
+        (Kind::Attendees, 4, 75, 0xa007_09da_49e1_eed0),
+        (Kind::Group, 4, 75, 0xa007_09da_49e1_eed0),
+    ];
+    for (kind, lines, points, hash) in before {
+        let polys = icons::polylines(kind);
+        assert_eq!((polys.len(), polys.iter().map(|p| p.points.len()).sum::<usize>()), (lines, points), "{kind:?}");
+        assert_eq!(fingerprint(&polys), hash, "{kind:?}: a point has moved");
+    }
+}
+
 // spec: EDIT-161
 #[test]
 fn edit_161_every_type_has_a_shape_of_its_own_inside_its_grid() {

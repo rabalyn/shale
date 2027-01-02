@@ -61,7 +61,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, entry: &SocialAccountEntry, tab: 
             let r = ui.button("← Back").on_hover_text("Back to where this was opened from");
             st.rects.push(("thread-back".into(), r.rect));
             back = r.clicked();
-            ui.label(RichText::new("Conversation").strong().size(crate::fonts::px(15.0)).color(theme::palette().text_strong));
+            ui.label(RichText::new("Conversation").strong().size(theme::subheading_size()).color(theme::palette().text_strong));
             if snapshot.as_ref().is_some_and(|s| s.1.is_none() && s.2.is_none()) {
                 ui.add(crate::spinner::Spinner::new());
             }

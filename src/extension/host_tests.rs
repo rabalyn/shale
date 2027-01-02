@@ -39,7 +39,7 @@ fn config(id: &str, timing: Timing) -> Config {
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !done() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
@@ -47,7 +47,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 fn ask(host: &Host, method: &str) -> Value {
-    host.request(method, Value::Null).wait(Duration::from_secs(60)).expect("an answer in time").expect("an answer that is not an error")
+    host.request(method, Value::Null).wait(test_dir::HANG_GUARD).expect("an answer in time").expect("an answer that is not an error")
 }
 
 fn hello_of(id: &str, versions: &[(u32, u32)], features: &[&str]) -> Hello {
@@ -227,7 +227,7 @@ fn ext_281_a_helper_of_another_build_is_refused_at_the_handshake_and_does_not_ha
         wait_for("refused", || matches!(host.status(), Status::Refused(_)));
         let Status::Refused(why) = host.status() else { unreachable!() };
         assert!(why.contains("built from other sources than Shale"), "{why}");
-        assert!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().is_err(), "a request gets an error, not a wait");
+        assert!(host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().is_err(), "a request gets an error, not a wait");
     } else {
         wait_for("running", || host.status() == Status::Running);
     }
@@ -345,7 +345,7 @@ fn ext_002_the_first_request_starts_the_extension_and_its_answer_comes_through()
     let host = script.host(quick());
     host.allow_account("a");
     let answer = host.request(methods::SYNC, serde_json::to_value(SyncParams { account: "a".into(), collection: "inbox".into(), token: None, ..SyncParams::default() }).unwrap());
-    assert_eq!(answer.wait(Duration::from_secs(60)).unwrap().unwrap(), json!({"more": false}));
+    assert_eq!(answer.wait(test_dir::HANG_GUARD).unwrap().unwrap(), json!({"more": false}));
     wait_for("the changes", || !host.drain().is_empty() || host.dropped() > 0);
     assert_eq!(host.dropped(), 0);
 }
@@ -465,12 +465,12 @@ fn ext_005_a_request_for_a_service_gets_an_error_value_not_a_drop() {
 fn ext_001_an_extension_with_another_id_is_refused_and_not_started_again() {
     let script = Script { hello: hello_of("intruder", &[(1, 0)], &[]), ..Script::new("mail") };
     let host = Host::new(config("mail", quick()), script.launcher()).unwrap();
-    assert!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().is_err());
+    assert!(host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().is_err());
     wait_for("refused", || matches!(host.status(), Status::Refused(_)));
     assert!(matches!(host.status(), Status::Refused(ref why) if why.contains("intruder")));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(host.starts(), 1, "a refused extension is not restarted");
-    assert!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().is_err());
+    assert!(host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().is_err());
 }
 
 #[test]
@@ -489,7 +489,7 @@ fn ext_002_a_request_in_flight_when_the_extension_dies_gets_an_error_value() {
     let mut script = Script::new("mail");
     script.die_on_invoke = true;
     let host = script.host(quick());
-    let answer = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap();
+    let answer = host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap();
     assert!(answer.is_err());
     wait_for("the restart", || host.starts() >= 2);
 }
@@ -501,7 +501,7 @@ fn ext_325_a_request_that_was_handed_to_the_link_and_has_no_answer_at_the_stop_i
     let mut script = Script::new("mail");
     script.die_on_invoke = true;
     let host = script.host(quick());
-    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    let e = host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().unwrap_err();
     assert_eq!(e.code, ANSWER_MISSING, "the add-on took the line and stopped: not known whether it did anything");
     wait_for("the restart", || host.starts() >= 2);
     // a request that waits for a helper that never comes up was never given to it: certain
@@ -509,11 +509,11 @@ fn ext_325_a_request_that_was_handed_to_the_link_and_has_no_answer_at_the_stop_i
     dead.die_first = usize::MAX;
     let host = dead.host(quick());
     // To fail: answer `queued` in `stop_link` with `unanswered()`.
-    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    let e = host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().unwrap_err();
     assert_eq!(e.code, INTERNAL_ERROR, "a request that was queued and never sent is certain: {}", e.message);
     wait_for("the crash loop", || host.status() == Status::CrashLoop);
     // To fail: use `unanswered()` for the refusals of `on_request` (crash loop, refused, restarting).
-    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    let e = host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().unwrap_err();
     assert_eq!(e.code, INTERNAL_ERROR, "no link: certain: {}", e.message);
 }
 
@@ -540,7 +540,7 @@ fn ext_002_a_crash_loop_stops_the_restarts_until_the_person_retries() {
     assert_eq!(host.starts(), 4, "the first start and three restarts");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!((host.status(), host.starts()), (Status::CrashLoop, 4), "no more restarts");
-    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    let e = host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().unwrap_err();
     assert!(e.message.contains("crashing"), "{e}");
     host.retry();
     wait_for("a start after the retry", || host.starts() > 4);
@@ -955,7 +955,7 @@ fn ext_031_a_system_that_cannot_confine_refuses_to_start_the_extension() {
     let Status::Refused(why) = host.status() else { unreachable!() };
     assert!(why.contains("no sandbox here"), "{why}");
     assert_eq!(host.starts(), 1, "it is not started again");
-    assert!(matches!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(5)), Some(Err(_))), "a request is answered with an error");
+    assert!(matches!(host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD), Some(Err(_))), "a request is answered with an error");
 }
 
 // spec: EXT-031, EXT-069
@@ -1034,7 +1034,7 @@ fn ext_002_a_crash_loop_shows_a_banner_with_retry_until_the_extension_runs_again
     let b = banner("Mail", &host.status()).expect("a banner for a crash loop");
     assert!(b.can_retry);
     // the editor goes on: the host answers at once, with an error value
-    assert!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().is_err());
+    assert!(host.request(methods::INVOKE, Value::Null).wait(test_dir::HANG_GUARD).unwrap().is_err());
     host.retry();
     wait_for("running again", || host.status() == Status::Running);
     assert_eq!(banner("Mail", &host.status()), None, "the banner goes when the extension runs");

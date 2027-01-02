@@ -29,6 +29,7 @@ pub fn bind(dir: &Path) -> io::Result<Listener> {
 
 /// Whether the socket of `dir` is made in `dir` itself. A path too long for a socket goes to a folder of `/tmp` instead,
 /// which a sandbox that hides `/tmp` does not show unless its policy names it (SEC-060).
+#[cfg(unix)]
 pub fn is_in(dir: &Path) -> bool {
     imp::is_in(dir)
 }
@@ -64,6 +65,10 @@ mod imp {
     impl Stream {
         pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
             self.0.set_read_timeout(timeout)
+        }
+
+        pub(crate) fn unix(&self) -> &UnixStream {
+            &self.0
         }
     }
 
@@ -213,11 +218,6 @@ mod imp {
     fn last() -> io::Error {
         // SAFETY: no arguments
         io::Error::from_raw_os_error(unsafe { GetLastError() } as i32)
-    }
-
-    /// A named pipe has no path to be too long.
-    pub fn is_in(_dir: &Path) -> bool {
-        true
     }
 
     fn pipe_name(dir: &Path) -> io::Result<Vec<u16>> {
@@ -411,10 +411,10 @@ mod tests {
             s.write_all(&got).unwrap();
             s.write_all(b" back").unwrap();
         });
-        let mut c = connect(&d, Duration::from_secs(2)).unwrap();
+        let mut c = connect(&d, test_dir::HANG_GUARD).unwrap();
         c.write_all(b"hello").unwrap();
         let mut answer = Vec::new();
-        c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        c.set_read_timeout(Some(test_dir::HANG_GUARD)).unwrap();
         c.read_to_end(&mut answer).unwrap();
         assert_eq!(answer, b"hello back");
         server.join().unwrap();
@@ -439,7 +439,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(600));
             drop(s);
         });
-        let mut c = connect(&d, Duration::from_secs(2)).unwrap();
+        let mut c = connect(&d, test_dir::HANG_GUARD).unwrap();
         c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         let err = c.read(&mut [0u8; 4]).unwrap_err();
         assert!(matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock), "{err:?}");
@@ -456,7 +456,7 @@ mod tests {
         drop(bind(&d).unwrap());
         let _again = bind(&d).unwrap();
         assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
-        assert!(connect(&d, Duration::from_secs(1)).is_ok());
+        assert!(connect(&d, test_dir::HANG_GUARD).is_ok());
     }
 
     // spec: CLI-015
@@ -473,7 +473,7 @@ mod tests {
         let mode = std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         let server = std::thread::spawn(move || listener.accept().unwrap().is_some());
-        assert!(connect(&long, Duration::from_secs(1)).is_ok());
+        assert!(connect(&long, test_dir::HANG_GUARD).is_ok());
         assert!(server.join().unwrap());
         // two data folders never share a socket
         assert_ne!(imp::path_for_test(&long), imp::path_for_test(&d.join("x".repeat(120))));
@@ -491,7 +491,8 @@ mod tests {
         let link = d.join("link");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         // the data folder itself is the link: the socket would go to the folder it points at
-        assert!(bind(&link).is_err());
+        // (a path too long for a socket goes to a folder of its own instead, and never through the link either)
+        assert!(bind(&link).is_err() || !is_in(&link));
         assert!(!target.join("ctl.sock").exists());
     }
 

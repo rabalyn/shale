@@ -74,10 +74,43 @@ pub(super) fn file_of(root: &Path, rel: &Path) -> PathBuf {
     dir(root).join(format!("{:016x}.json", fnv1a(&key(rel))))
 }
 
+/// Nothing of Shale's is written, moved or removed in the vault's folder while that folder is not the vault (DATA-050). A state folder outside the
+/// vault (`device_local`) is not asked.
+fn there(root: &Path, path: &Path) -> std::io::Result<()> {
+    if path.starts_with(root) {
+        crate::vault::place::check_noted(root)
+    } else {
+        Ok(())
+    }
+}
+
+/// A history first asked for while the vault was not there is read now that it is back. What was made meanwhile is one step on top of what the
+/// file holds; a file is never replaced by a history that did not read it.
+pub(super) fn read_again(root: &Path, rel: &Path, h: &mut History, now: u64, keep_days: Option<u32>) -> Option<String> {
+    let (mut read, problem) = read(root, rel, now, keep_days);
+    if read.unread {
+        return None;
+    }
+    if !read.locked && read.known.is_none() && read.is_empty() {
+        // there is no file: what was made meanwhile is the history
+        h.unread = false;
+        return problem;
+    }
+    read.now = now;
+    if let Some(text) = h.known.take() {
+        read.checkpoint(&text);
+    }
+    *h = read;
+    problem
+}
+
 /// Read the history of `rel`: an empty one when there is no file, and a problem to tell the user
 /// when the file was broken or from a newer Shale. Old steps are dropped.
 pub(super) fn read(root: &Path, rel: &Path, now: u64, keep_days: Option<u32>) -> (History, Option<String>) {
     let _gate = gate(root);
+    if there(root, &file_of(root, rel)).is_err() {
+        return (History { unread: true, ..History::default() }, None);
+    }
     let loaded = vault_state::load::<UndoFile>(&file_of(root, rel));
     let mut h = History::default();
     if loaded.value.path != key(rel) && loaded.existed {
@@ -89,6 +122,9 @@ pub(super) fn read(root: &Path, rel: &Path, now: u64, keep_days: Option<u32>) ->
     h.undo = f.undo.into();
     h.redo = f.redo;
     h.known = f.known;
+    // a file without the entry that has steps may be one a version of another program was shown over and never kept (DATA-047)
+    let unkept = f.outside.unwrap_or(!h.is_empty());
+    h.started_from = h.known.as_deref().map(|k| (crate::vault::Stamp::of(k), unkept));
     h.locked = !loaded.writable;
     h.prune(now, keep_days);
     (h, loaded.problem)
@@ -97,14 +133,16 @@ pub(super) fn read(root: &Path, rel: &Path, now: u64, keep_days: Option<u32>) ->
 /// Write the history of `rel` atomically (without the steps older than the retention); a history
 /// without steps removes the file. Without `wait`, nothing is done while a cleanup job runs
 /// (`Ok(false)`), so the window never waits for one; the next frame tries again.
-pub(super) fn write(root: &Path, rel: &Path, h: &mut History, now: u64, keep_days: Option<u32>, wait: bool) -> std::io::Result<bool> {
+pub(super) fn write(root: &Path, rel: &Path, h: &mut History, outside: bool, (now, keep_days): (u64, Option<u32>), wait: bool) -> std::io::Result<bool> {
     let Some(_gate) = (if wait { Some(gate(root)) } else { try_gate(root) }) else { return Ok(false) };
     h.prune(now, keep_days);
     let path = file_of(root, rel);
+    there(root, &path)?;
     if h.is_empty() {
         return remove_file(&path).map(|()| true);
     }
-    let f = UndoFile { path: key(rel), undo: h.undo.iter().cloned().collect(), redo: h.redo.clone(), known: h.known.clone(), ..UndoFile::default() };
+    let steps = (h.undo.iter().cloned().collect(), h.redo.clone());
+    let f = UndoFile { path: key(rel), undo: steps.0, redo: steps.1, known: h.known.clone(), outside: Some(outside), ..UndoFile::default() };
     vault_state::save_private(root, &path, &f, true).map(|_| true)
 }
 
@@ -118,7 +156,10 @@ fn remove_file(path: &Path) -> std::io::Result<()> {
 /// Delete the file of `rel` (best effort: a file that stays is only a stale copy).
 pub(super) fn remove(root: &Path, rel: &Path) {
     let _gate = gate(root);
-    let _ = remove_file(&file_of(root, rel));
+    let file = file_of(root, rel);
+    if there(root, &file).is_ok() {
+        let _ = remove_file(&file);
+    }
 }
 
 /// What a file of the folder is.
@@ -175,6 +216,7 @@ pub fn stats_of_files(root: &Path) -> CacheStats {
 /// rewritten, `bytes` what they took less.
 pub fn prune_files(root: &Path, now: u64, keep_days: Option<u32>) -> Result<Freed, String> {
     let _gate = gate(root);
+    there(root, &dir(root)).map_err(|e| e.to_string())?;
     let mut gone = vec![];
     let mut freed = Freed::default();
     let mut first_error = None;
@@ -215,6 +257,7 @@ pub fn prune_files(root: &Path, now: u64, keep_days: Option<u32>) -> Result<Free
 /// from a newer Shale and nothing else in the folder.
 pub fn clear_files(root: &Path) -> Result<Freed, String> {
     let _gate = gate(root);
+    there(root, &dir(root)).map_err(|e| e.to_string())?;
     let mine: Vec<files::FileEntry> = listing(root).into_iter().filter(|(_, i)| !matches!(i, Item::Newer)).map(|(f, _)| f).collect();
     files::remove(&mine)
 }
@@ -222,6 +265,10 @@ pub fn clear_files(root: &Path) -> Result<Freed, String> {
 /// Move the files of notes that are not loaded: `map` gives the new path of a moved note.
 pub(super) fn move_unloaded(root: &Path, map: &impl Fn(&Path) -> Option<PathBuf>, loaded: &HashMap<PathBuf, History>) {
     let _gate = gate(root);
+    // (what lies at the place of the vault now is not looked at: it may be another vault)
+    if there(root, &dir(root)).is_err() {
+        return;
+    }
     for (file, mut f) in histories(root) {
         let old = PathBuf::from(&f.path);
         let Some(new) = map(&old).filter(|_| !loaded.contains_key(&old)) else { continue };

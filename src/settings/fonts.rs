@@ -5,6 +5,8 @@ use super::anchor::{anchor, anchor_id, mark};
 use super::font_picker;
 use crate::app::ShaleApp;
 use crate::fonts::{Area, AreaFont, FontChoice, FontState, Preview, MAX_SIZE, MIN_SIZE};
+use crate::i18n::{tr, tr_args};
+use crate::interface_size;
 use crate::keys::Keymap;
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, FontId, TextFormat, Ui};
@@ -21,7 +23,7 @@ impl ShaleApp {
         // the list of the installed fonts is read the first time this page is shown
         self.fonts.system.start();
         self.fonts.system.poll();
-        let mut changed = false;
+        let mut changed = anchor(ui, "fonts.interface_size", |ui| interface_size_row(ui, &mut self.cfg.interface.interface_size));
         let mut same = self.cfg.fonts.same_everywhere;
         if anchor(ui, "fonts.same", |ui| crate::clickable::pointer(ui.checkbox(&mut same, "Use the same font and size everywhere")).on_hover_text("Off: every area below has a font and size of its own").changed()) {
             if same {
@@ -53,10 +55,32 @@ impl ShaleApp {
             }
         });
         if self.cfg.fonts.same_everywhere {
-            theme::prose(ui, egui::RichText::new("The size is that of dialogs and menus; the text of the editor is drawn a little larger, as before.").small().color(theme::palette().muted));
+            theme::prose(ui, egui::RichText::new("The size is that of dialogs and menus; the text of the editor is drawn a little larger, as before.").color(theme::palette().muted));
         }
         changed
     }
+}
+
+/// The row of the interface size (CFG-099): buttons instead of a slider, which would move under the pointer while it grows.
+fn interface_size_row(ui: &mut Ui, percent: &mut u16) -> bool {
+    let before = *percent;
+    ui.horizontal(|ui| {
+        ui.label(tr("interface-size"));
+        let now = interface_size::bounded(*percent);
+        let button = |ui: &mut Ui, enabled: bool, text: &str, tip: String| crate::clickable::pointer(ui.add_enabled(enabled, egui::Button::new(text))).on_hover_text(tip).clicked();
+        if button(ui, now > interface_size::MIN, "−", tr("interface-size-smaller")) {
+            *percent = interface_size::stepped(now, -1);
+        }
+        ui.label(tr_args("interface-size-percent", &[("percent", &now.to_string())]));
+        if button(ui, now < interface_size::MAX, "+", tr("interface-size-larger")) {
+            *percent = interface_size::stepped(now, 1);
+        }
+        if button(ui, now != interface_size::DEFAULT, &tr("interface-size-reset"), tr("interface-size-reset-hint")) {
+            *percent = interface_size::DEFAULT;
+        }
+    });
+    theme::hint(ui, tr("interface-size-about"));
+    *percent != before
 }
 
 /// One row: the font, the size, a hint when the font is not installed, and the sample text in
@@ -72,7 +96,7 @@ fn font_row(ui: &mut Ui, (id, label): (&str, &str), choice: &mut FontChoice, fam
         changed |= ui.add(egui::DragValue::new(&mut choice.size).range(MIN_SIZE..=MAX_SIZE).speed(0.1).suffix(" pt").max_decimals(1)).on_hover_text("Text size in points").changed();
         if let (Some(f), false) = (&choice.family, searching) {
             if !families.contains(f) {
-                ui.label(egui::RichText::new("not installed").small().color(theme::palette().link_missing));
+                ui.label(egui::RichText::new("not installed").color(theme::palette().link_missing));
             }
         }
     });
@@ -87,7 +111,7 @@ fn font_row(ui: &mut Ui, (id, label): (&str, &str), choice: &mut FontChoice, fam
             });
         }
         Preview::Loading => {
-            ui.label(egui::RichText::new("Loading the font…").small().color(theme::palette().muted));
+            ui.label(egui::RichText::new("Loading the font…").color(theme::palette().muted));
             ui.ctx().request_repaint();
         }
         Preview::Missing => {

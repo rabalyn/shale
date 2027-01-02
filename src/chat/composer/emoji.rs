@@ -280,7 +280,7 @@ impl Picker {
                 ui.label(egui::RichText::new("No emoji found").color(theme::palette().muted));
             }
             for (title, list) in shown.iter().filter(|(_, v)| !v.is_empty()) {
-                ui.label(egui::RichText::new(title).small().color(theme::palette().muted));
+                ui.label(egui::RichText::new(title).color(theme::palette().muted));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
                     for e in list {

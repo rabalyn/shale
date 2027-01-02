@@ -148,6 +148,26 @@ pub async fn responder(env: &Env, dirs: &Dirs, user: &str, timeout: Duration, mo
     }
 }
 
+/// The seeding device of `user` signs the device `device` of the same user without a comparison (test-only!): the server then shows a
+/// device that the account's identity signed, while that device itself never verified the identity.
+pub async fn sign_device(env: &Env, dirs: &Dirs, user: &str, device: &str) -> Result<()> {
+    let seeding = DEVICES.iter().find(|(n, _)| *n == user).map(|(_, d)| *d).context("unknown test user")?;
+    let client = open(env, None, user, seeding, &dirs.user_state(user), false).await?.client;
+    client.sync_once(SyncSettings::default().timeout(Duration::from_millis(300))).await?;
+    let own = client.user_id().context("not signed in")?.to_owned();
+    let encryption = client.encryption();
+    // asks the server for the devices too, so that one which signed in a moment ago is known
+    encryption.request_user_identity(&own).await?;
+    encryption.get_device(&own, device.into()).await?.with_context(|| format!("the device {device} is not known"))?.verify().await?;
+    encryption.request_user_identity(&own).await?;
+    let signed = encryption.get_device(&own, device.into()).await?.is_some_and(|d| d.is_cross_signed_by_owner());
+    if !signed {
+        bail!("the server does not show the signature of {device}");
+    }
+    println!("sign-device: SIGNED {device}");
+    Ok(())
+}
+
 /// A fresh device of `user`: restore from the key backup with the recovery key and decrypt the history.
 pub async fn check_restore(env: &Env, dirs: &Dirs, user: &str) -> Result<()> {
     let manifest = Manifest::read(&dirs.manifest())?;

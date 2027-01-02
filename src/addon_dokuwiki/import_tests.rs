@@ -167,8 +167,9 @@ fn ext_148_imp_089_a_page_that_is_too_big_and_a_name_that_makes_no_id_are_left_o
     write_tree(&kit.dir.join("src"), &files);
     let done = kit.import(&kit.dir.join("src"), "Wiki").unwrap();
     assert!(done.summary.headline.starts_with("4 pages"), "{:?}", done.summary);
-    assert!(done.summary.notes.iter().any(|n| n.contains("page huge") && n.contains("left out")), "{:?}", done.summary.notes);
-    assert!(done.summary.notes.iter().any(|n| n.contains("makes no page id")), "{:?}", done.summary.notes);
+    assert!(done.summary.headline.ends_with("NOT complete: 2 pages were left out, listed in the report"), "{:?}", done.summary);
+    let report = read(kit.vault.join("Wiki/DokuWiki import report.md"));
+    assert!(report.contains("- `huge`") && report.contains("- `pages/a%3ab.txt`"), "{report}");
 }
 
 // spec: EXT-148, IMP-094, IMP-098

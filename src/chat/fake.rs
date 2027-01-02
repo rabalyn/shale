@@ -1095,7 +1095,7 @@ mod tests {
     }
 
     fn collect(s: &mut FakeSource, until: impl Fn(&[ChatUpdate]) -> bool) -> Vec<ChatUpdate> {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         let mut got = vec![];
         while !until(&got) && Instant::now() < end {
             got.extend(s.poll());
@@ -1759,7 +1759,7 @@ mod tests {
         assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 9, "every answer wakes the window");
         // its source is the made-up account's
         let mut src = client.connect(&entry());
-        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         let mut rooms = false;
         while !rooms && std::time::Instant::now() < end {
             rooms = src.poll().iter().any(|u| matches!(u, ChatUpdate::Rooms(_)));

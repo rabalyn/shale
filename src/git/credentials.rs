@@ -52,6 +52,16 @@ pub fn user_of(url: &str) -> Option<String> {
     (!user.is_empty()).then(|| user.to_string())
 }
 
+/// `url` without what stands before the `@` in it, and the user name that stood there, decoded as git does it (`%40` is `@`). A
+/// password there is left out.
+pub(super) fn without_user(url: &str) -> (String, Option<String>) {
+    let url = url.trim();
+    let Some((scheme, rest)) = url.split_once("://") else { return (url.to_string(), None) };
+    let (authority, after) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    (format!("{scheme}://{host}{after}"), user_of(url).map(|user| crate::media::percent_decode(&user)))
+}
+
 /// Read git's prompt: `Password for 'https://user@host': ` or `Username for 'https://host': `.
 pub fn parse_prompt(prompt: &str) -> Option<Prompt> {
     let (password, rest) = if let Some(r) = prompt.strip_prefix("Password for '") { (true, r) } else { (false, prompt.strip_prefix("Username for '")?) };

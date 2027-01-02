@@ -8,6 +8,8 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP=$(mktemp -d "${TMPDIR:-/var/tmp}/shale-perf-memory-test.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
+# the X helper that the self tests build goes with this folder, not to a fixed place in the temp folder
+export XRIG="$TMP/xrig"
 FAILED=0
 N=0
 ok() { N=$((N + 1)); if [ "$1" = 0 ]; then echo "ok $N - $2"; else echo "not ok $N - $2"; FAILED=1; fi; }
@@ -90,7 +92,7 @@ SHALE_XWIKI_ENV_PROJECT=shale-xwiki-env-x SHALE_XWIKI_ENV_PORT=19190 SHALE_XWIKI
 SHALE_XWIKI_ENV_PROJECT=shale-mail-mem-x sh "$XW" status > /dev/null 2> /dev/null; [ $? -eq 2 ]; ok $? "xwiki-env.sh refuses the project of another stack"
 SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'needs SHALE_XWIKI_ENV_PORT' "$TMP/err"; ok $? "a copy needs its port"
 SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x SHALE_XWIKI_ENV_PORT=18190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" status > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q "normal stack's 18190" "$TMP/err"; ok $? "a copy may not take the normal port"
-SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x SHALE_XWIKI_ENV_PORT=19190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" forget > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q 'never forgets the snapshot' "$TMP/err"; ok $? "a copy never forgets the snapshot"
+SHALE_XWIKI_ENV_COMPOSE=true SHALE_XWIKI_ENV_PROJECT=shale-xwiki-mem-x SHALE_XWIKI_ENV_PORT=19190 SHALE_XWIKI_ENV_DIR="$TMP/xw" sh "$XW" forget > /dev/null 2> "$TMP/err"; [ $? -eq 2 ] && grep -q 'never forgets the snapshot' "$TMP/err"; ok $? "a copy never forgets the snapshot"
 
 if command -v shellcheck > /dev/null 2>&1; then
   shellcheck -S warning "$0" > "$TMP/sc" 2>&1; ok $? "shellcheck of this script"

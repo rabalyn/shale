@@ -715,7 +715,8 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
 #[cfg(test)]
 pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Vec<String>, String> {
     let _flow = folder_flow();
-    let made = export_folder_made(root, dir, web_images, typst, engine)?;
+    let makers = std::sync::Arc::new(crate::shapes::makers::Lookup::new(root.to_path_buf(), Vec::new()));
+    let made = export_folder_made(root, dir, ExportOptions { web_images, typst, engine, ..ExportOptions::note(makers) })?;
     write_folder_file(root, file, &made.bytes, true)?;
     Ok(made.warnings)
 }
@@ -731,16 +732,19 @@ pub fn write_folder_file(root: &Path, file: &Path, bytes: &[u8], replace: bool) 
 }
 
 /// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`
-/// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
-/// page); the warnings about fonts and about web images that could not be had are with it. `web_images` is `--web-images`: the
-/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005) and `engine` the add-on that compiles it (EXT-221).
-/// Nothing is written: the caller does that once what was read is proven (DATA-040).
-pub fn export_folder_made(root: &Path, dir: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Made, String> {
+/// as one PDF; the warnings about fonts and about web images that could not be had are with it. `opts` are the options of the command line (the
+/// defaults with the setting of numbered headings, `--web-images`, EDIT-186, and `--engine typst`, TYP-005); the top folder note's
+/// `print-toc-page-break` (BOOK-018) and `print-include-books` (BOOK-026) go on top, as in the dialog.
+/// The fonts are looked up here (PDF-034, BOOK-022). Nothing is written: the caller does that once what was read is proven
+/// (DATA-040).
+pub fn export_folder_made(root: &Path, dir: &Path, opts: ExportOptions) -> Result<Made, String> {
     if !root.is_dir() || !root.join(dir).is_dir() {
         return Err(format!("{} is not a folder", root.join(dir).display()));
     }
-    let vault = tracing::info_span!("flow.pdf_export_folder.open_vault", peer = "vault").in_scope(|| Vault::open(root)).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let opts = ExportOptions { web_images, typst, engine, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
+    let vault = tracing::info_span!("flow.pdf_export_folder.open_vault", peer = "vault").in_scope(|| Vault::open_existing(root)).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+    let top = top_note_text(&vault, dir);
+    let fonts = Some(crate::pdf::export_fonts::ask_for_command(root, &Values::of_note(&top)));
+    let opts = ExportOptions { fonts, ..opts }.with_toc_break_property(&top).with_include_books_property(&top);
     export_book_made(&vault, dir, &opts, None)
 }
 

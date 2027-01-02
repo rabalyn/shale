@@ -116,12 +116,12 @@ fn unique_pdf(text: &str) -> Vec<u8> {
 }
 
 /// The hits of a search for a document the test just uploaded: Paperless puts a consumed document into its search index a little
-/// later (a background task), so the search is repeated until it lists `id`, for at most 60 seconds (#1074).
+/// later (a background task), so the search is repeated until it lists `id`, for at most the hang guard (#1074).
 fn search_until_indexed(c: &Client, query: &str, id: u64) -> Vec<super::client::Hit> {
-    let start = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     loop {
         let hits = c.search("", query, 1).unwrap().items;
-        if hits.iter().any(|h| h.id == id) || start.elapsed() > std::time::Duration::from_secs(60) {
+        if hits.iter().any(|h| h.id == id) || std::time::Instant::now() > end {
             return hits;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -237,7 +237,7 @@ fn dms_049_the_upload_job_sends_the_title_and_the_owner_and_the_users_are_listed
     let meta = UploadMeta { title: Some("Shale env job".into()), owner: Some(admin), ..UploadMeta::default() };
     let busy = crate::busy::Busy::default();
     let job = super::upload_ui::start(&busy, &server(), Secret::new(&token()), dir.path().to_path_buf(), file, meta, || {}).expect("the task starts");
-    let (uploaded, sha256) = job.recv_timeout(std::time::Duration::from_secs(180)).expect("an answer in time").expect("no panic").expect("the upload works");
+    let (uploaded, sha256) = job.recv_timeout(test_dir::HANG_GUARD).expect("an answer in time").expect("no panic").expect("the upload works");
     let Uploaded::Done { id } = uploaded else { panic!("{uploaded:?}") };
     let (status, detail) = api_get(&format!("/api/documents/{id}/?fields=title,owner"));
     delete_document(id);
@@ -324,9 +324,10 @@ fn dms_065_the_completion_backend_reaches_every_hit_page_by_page_on_the_real_ser
     made.0.extend(outcomes.iter().filter_map(|o| if let Ok(Uploaded::Done { id }) = o { Some(*id) } else { None }));
     assert_eq!(made.0.len(), MANY, "{outcomes:?}");
     let backend = super::completion::server_backend(server(), move || Some(Secret::new(&token)));
-    // the search index follows a little later (#1074): at most 120 tries
+    // the search index follows a little later (#1074): tried until the hang guard is over
     let mut pages = Vec::new();
-    for _ in 0..120 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         pages.clear();
         let mut number = 1;
         loop {
@@ -338,14 +339,16 @@ fn dms_065_the_completion_backend_reaches_every_hit_page_by_page_on_the_real_ser
             }
             number += 1;
         }
-        if pages.iter().map(Vec::len).sum::<usize>() == MANY {
+        if pages.concat().iter().map(|r| r.id).collect::<std::collections::HashSet<_>>().len() == MANY {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
-    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [super::client::PAGE, MANY - super::client::PAGE]);
+    assert_eq!(pages.len(), 2, "{pages:?}");
     let mut ids: Vec<u64> = pages.concat().iter().map(|r| r.id).collect();
     ids.sort_unstable();
+    // (the title search and the full search may bring a document with different pages; the list drops the second)
+    ids.dedup();
     let mut expected = made.0.clone();
     expected.sort_unstable();
     assert_eq!(ids, expected, "every document once");
@@ -360,11 +363,8 @@ fn dms_068_several_words_find_seeded_documents_by_title_and_names_on_the_real_se
     crate::env_lock::hold();
     let token = token();
     let backend = super::completion::server_backend(server(), move || Some(Secret::new(&token)));
-    let titles = |query: &str| {
-        let mut titles: Vec<String> = backend(query, 1).unwrap().items.into_iter().map(|r| r.title).collect();
-        titles.sort();
-        titles
-    };
+    // (the title and name hits come first; the full search of DMS-070 may add others below)
+    let titles = |query: &str| backend(query, 1).unwrap().items.into_iter().map(|r| r.title).take(1).collect::<Vec<_>>();
     let invoice = "Rechnung M\u{fc}ller & S\u{f6}hne M\u{e4}rz 2024";
     // words of the title in any order; quoted ones as they stand
     assert_eq!(titles("2024 sohne"), [invoice]);
@@ -374,4 +374,27 @@ fn dms_068_several_words_find_seeded_documents_by_title_and_names_on_the_real_se
     assert_eq!(titles("\"finanzamt mitte\" 2023"), ["Steuerbescheid 2023"]);
     assert_eq!(titles("mietvertrag wichtig"), ["Mietvertrag Wohnung 3. OG"]);
     assert_eq!(titles("wichtig bescheid"), ["Steuerbescheid 2023"]);
+}
+
+// spec: DMS-070
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_070_the_full_search_finds_seeded_documents_by_wildcard_and_text_on_the_real_server() {
+    crate::env_lock::hold();
+    let token = token();
+    let backend = super::completion::server_backend(server(), move || Some(Secret::new(&token)));
+    let holds = |query: &str, title: &str| {
+        let rows = backend(query, 1).unwrap().items;
+        assert!(rows.iter().any(|r| r.title == title), "{query}: {rows:?}");
+    };
+    let invoice = "Rechnung M\u{fc}ller & S\u{f6}hne M\u{e4}rz 2024";
+    holds("rechn*", invoice);
+    holds("rechn", invoice);
+    // words that are only in the text of a seeded document
+    holds("Erstattung", "Steuerbescheid 2023");
+    holds("endsal", "Kontoauszug Dezember 2023");
+    // half-typed syntax is no error
+    for query in ["tag:", "\"rechn", "created:[2024"] {
+        assert!(backend(query, 1).is_ok(), "{query}");
+    }
 }

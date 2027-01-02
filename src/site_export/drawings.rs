@@ -10,6 +10,7 @@ use crate::markdown::export_scope::{FILE_NOT_AVAILABLE, NOT_AVAILABLE};
 use crate::markdown::{self, LinkSpan};
 use crate::media::outside::Outside;
 use crate::publish_rules::files::privacy_refusal;
+use crate::shapes::makers::Drawn;
 use crate::vault::{rel_to_string, Shown};
 use std::cell::RefCell;
 use std::path::Path;
@@ -17,8 +18,8 @@ use std::path::Path;
 /// What the site says of a picture or a card that it holds back: the drawing, what was held back and why. Each once.
 type Said = RefCell<Vec<String>>;
 
-/// The SVG picture of the drawing `rel` and its size, or why it cannot be drawn; what was held back is added to `warnings`.
-pub(super) fn draw(env: &Env, rel: &Path, warnings: &mut Vec<String>) -> Result<(String, (u32, u32)), String> {
+/// The SVG picture of the drawing `rel`, its size and whose shapes it shows, or why it cannot be drawn; what was held back is added to `warnings`.
+pub(super) fn draw(env: &Env, rel: &Path, warnings: &mut Vec<String>) -> Result<(String, (u32, u32), Drawn), String> {
     let mut scene = Scene::read_file(&env.vault.abs(rel))?;
     let said = Said::default();
     hold_back_cards(env, &mut scene, rel, &said);
@@ -31,7 +32,7 @@ pub(super) fn draw(env: &Env, rel: &Path, warnings: &mut Vec<String>) -> Result<
             warnings.push(w);
         }
     }
-    Ok((svg, size))
+    Ok((svg, size, Drawn(drawing::board::maker_marks(&scene))))
 }
 
 /// Whether the file a picture names may be read for the site: a file of the vault passes the privacy test (SITE-106), a file from outside the vault only

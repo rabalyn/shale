@@ -4,7 +4,7 @@
 //! (JOB-003…JOB-006). The state of the page is [`PublishState`]; the page itself is
 //! `settings/publishing.rs`.
 
-use super::publish::{self, Failure, Last, Published, Request, Summary, Takeover};
+use super::publish::{self, Failure, Last, NoNotes, Published, Request, Summary, Takeover};
 use crate::app::ShaleApp;
 use crate::busy::{self, Key};
 use crate::git::host::diagnose::{self, Facts};
@@ -31,6 +31,15 @@ pub type TargetLook = ((String, String), Result<Option<Last>, String>);
 /// What the notes chosen by the rules were worked out for.
 type ChoiceKey = (u64, u64, PublishSettings, Vec<String>);
 
+/// What the person already said yes to for the publish that starts.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Said {
+    /// This vault replaces what another vault published (SITE-074).
+    pub(crate) take_over: bool,
+    /// A site without a note replaces the earlier one (SITE-109).
+    pub(crate) without_notes: bool,
+}
+
 /// The state of Settings → Add-ons → Publishing and of the publish.
 #[derive(Default)]
 pub struct PublishState {
@@ -41,6 +50,8 @@ pub struct PublishState {
     pub last: Option<(String, Result<Summary, String>)>,
     /// The question of SITE-074 that waits for the person's answer.
     pub(crate) takeover: Option<Takeover>,
+    /// The question of SITE-109 that waits for the person's answer: a site without notes over an earlier one.
+    pub(crate) no_notes: Option<NoNotes>,
     /// The address and branch that this computer has not confirmed yet (SEC-030): the publish
     /// waits for the person's answer.
     pub(crate) confirm: Option<(String, String)>,
@@ -57,6 +68,10 @@ pub struct PublishState {
     pub(crate) url_text: Option<String>,
     /// The address of the site as typed; kept apart until it is allowed (SITE-081).
     pub(crate) site_address_text: Option<String>,
+    /// The box "Notices of manufacturers" beside Publish is turned off and Publish was not pressed yet; never stored (SHAPE-113).
+    pub(crate) box_off: bool,
+    /// The publish of the last press, its follow-up questions included, is without the line.
+    pub(crate) run_without: bool,
     /// What the checks found when an SSH sign-in failed (SYNC-077), read where the error is shown.
     facts: Arc<Mutex<Facts>>,
     pub lists: Lists,
@@ -125,9 +140,14 @@ impl ShaleApp {
         self.sync.managed.data.as_deref().map_or_else(crate::device_local::default_base, |d| d.join("shale").join("vaults"))
     }
 
-    /// Publish the open vault in the background (SITE-065). `take_over`: the person confirmed
-    /// that this vault replaces what another vault published (SITE-074).
-    pub(crate) fn start_publish(&mut self, take_over: bool) {
+    /// The press on Publish: the run takes what the box says, and the box is on again at once (SHAPE-113).
+    pub(crate) fn press_publish(&mut self) {
+        self.publishing.run_without = std::mem::take(&mut self.publishing.box_off);
+        self.start_publish(Default::default());
+    }
+
+    /// Publish the open vault in the background (SITE-065). `said`: the questions the person has answered.
+    pub(crate) fn start_publish(&mut self, said: Said) {
         if self.publishing.job.is_some() || self.publishing.look.is_some() {
             return;
         }
@@ -154,12 +174,15 @@ impl ShaleApp {
             }
         }
         self.publishing.takeover = None;
+        self.publishing.no_notes = None;
         self.publishing.personal = None;
         let (git, libraries, base, device) = (self.sync.git.clone(), self.cfg.media_libraries.clone(), self.publish_base(), crate::git::host_name());
         let (step, facts, home, ctx, job_root) = (self.publishing.step.clone(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone(), root.clone());
         if let Ok(mut s) = step.lock() {
             *s = "Starting…".into();
         }
+        let notices = !self.publishing.run_without;
+        let makers = self.shape_makers();
         let job = self.busy.spawn_cancellable(
             PUBLISH,
             "Publishing the site…",
@@ -172,7 +195,23 @@ impl ShaleApp {
                         c.request_repaint();
                     }
                 };
-                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over, checked: false, side: crate::one_state::Side::Window }, cancel, &say);
+                let r = publish::publish(
+                    &git,
+                    &Request {
+                        vault: &job_root,
+                        libraries: &libraries,
+                        makers: &makers,
+                        base: &base,
+                        device: &device,
+                        take_over: said.take_over,
+                        without_notes: said.without_notes,
+                        checked: false,
+                        notices,
+                        side: crate::one_state::Side::Window,
+                    },
+                    cancel,
+                    &say,
+                );
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
                 let found = match &r {
                     Err(Failure::Error(e)) => diagnose::gather(&git, &job_root, &home, e),
@@ -276,6 +315,7 @@ impl ShaleApp {
         }
         self.publish_confirm_dialog(ctx);
         self.publish_takeover_dialog(ctx);
+        self.publish_no_notes_dialog(ctx);
         self.publish_personal_dialog(ctx);
     }
 
@@ -304,13 +344,15 @@ impl ShaleApp {
                 match publish::confirm_target(&root, &self.publish_base(), &url, &branch) {
                     Ok(()) => {
                         self.publishing.confirm = None;
-                        self.start_publish(false);
+                        self.start_publish(Default::default());
                     }
                     // the question stays, so the person can say yes again (the files may be busy)
                     Err(e) => self.toast(e),
                 }
             }
-            Some(false) => self.publishing.confirm = None,
+            Some(false) => {
+                self.publishing.confirm = None;
+            }
             None => {}
         }
     }
@@ -334,6 +376,7 @@ impl ShaleApp {
                 self.publishing.last = Some((now_hhmm(), Ok(done.summary)));
             }
             Err(Failure::Takeover(t)) => self.publishing.takeover = Some(t),
+            Err(Failure::NoNotes(n)) => self.publishing.no_notes = Some(n),
             Err(Failure::Personal(found)) => self.publishing.personal = Some(found),
             Err(Failure::Cancelled) => {
                 self.publishing.last = Some((now_hhmm(), Err(Failure::Cancelled.words())));
@@ -365,14 +408,41 @@ impl ShaleApp {
             answer = Some(false);
         }
         match answer {
-            Some(true) => self.start_publish(true),
-            Some(false) => self.publishing.takeover = None,
+            Some(true) => self.start_publish(Said { take_over: true, ..Default::default() }),
+            Some(false) => {
+                self.publishing.takeover = None;
+            }
+            None => {}
+        }
+    }
+
+    /// The question of SITE-109: the site has no note, and publishing replaces the one that is there.
+    fn publish_no_notes_dialog(&mut self, ctx: &egui::Context) {
+        let Some(n) = self.publishing.no_notes.clone() else { return };
+        let mut answer = None;
+        let resp = crate::dialog::Dialog::new("site-no-notes", "Publish a site without notes?").width(480.0).show(ctx, |ui| {
+            crate::theme::paragraph(ui, n.words());
+            ui.horizontal(|ui| {
+                if ui.button("Publish without notes").clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if answer.is_none() && resp.should_close() {
+            answer = Some(false);
+        }
+        match answer {
+            Some(true) => self.start_publish(Said { take_over: n.take_over, without_notes: true }),
+            Some(false) => self.publishing.no_notes = None,
             None => {}
         }
     }
 
     /// The question is on screen: the keyboard belongs to it.
     pub(crate) fn publish_ask_shown(&self) -> bool {
-        self.publishing.takeover.is_some() || self.publishing.confirm.is_some() || self.publishing.personal.is_some()
+        self.publishing.takeover.is_some() || self.publishing.no_notes.is_some() || self.publishing.confirm.is_some() || self.publishing.personal.is_some()
     }
 }

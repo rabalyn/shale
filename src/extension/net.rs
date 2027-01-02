@@ -10,11 +10,13 @@
 //! a few streams are open at once, so an extension that floods the service gets an error and no more threads.
 
 use super::check::StreamEvent;
+use super::net_write::{WritePermit, Writes};
 use super::services::spool::Spool;
 use crate::connect::budget::Budget;
 use crate::connect::http::{request, HttpReply, HttpRequest as ConnectRequest};
 use crate::connect::relay::{Event, Limits, Relay};
 use crate::connect::stream::{self, Kind, StreamAccount};
+use crate::connect::write_pass::WriteForm;
 use crate::connect::ConnectAccount;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -115,6 +117,8 @@ pub struct NetService {
     outputs: Mutex<Option<(std::path::PathBuf, u64)>>,
     /// Set for an add-on that only reads (EXT-442): the paths it may `POST` to.
     read_only: Mutex<Option<Vec<String>>>,
+    /// The writing forms of its manifest and the permits that are out (EXT-594).
+    writes: Arc<Writes>,
 }
 
 /// The input folder of a sink run and what a body may be taken from it.
@@ -138,14 +142,29 @@ impl NetService {
     }
 
     /// Holds the add-on to its manifest's `read_only` and `read_posts` (EXT-442). It only narrows: a manifest without `read_only` changes nothing.
-    /// Without a manifest nothing is known about the add-on, so it is held to `GET` and `HEAD` and gets no streams.
+    /// Without a manifest nothing is known about the add-on, so it is held to `GET` and `HEAD`, gets no streams and no permit to write. The writing forms of
+    /// `[shared_lists]` are kept for [`NetService::permit_write`] (EXT-594).
     pub fn limit_to_reads(&self, manifest: Option<&Manifest>) {
         let posts = match manifest {
             Some(m) if !m.read_only => return,
             Some(m) => m.read_posts.clone(),
             None => Vec::new(),
         };
+        let forms = manifest.and_then(|m| m.shared_lists.as_ref()).map_or(&[][..], |l| l.write.as_slice());
+        self.writes.set_forms(forms.iter().map(|f| WriteForm { method: f.method.clone(), path: f.path.clone() }).collect());
         *lock(&self.read_only) = Some(posts);
+    }
+
+    /// The permit for one writing request of `account`, for the one change the host is about to ask (EXT-594); none for an add-on without writing forms, or
+    /// while one of this account is out.
+    pub fn permit_write(&self, account: &str) -> Option<WritePermit> {
+        self.writes.permit(account)
+    }
+
+    /// The permits and forms, for tests that stand in for the helper.
+    #[cfg(test)]
+    pub(crate) fn writes(&self) -> &Writes {
+        &self.writes
     }
 
     /// The headers of an answer that start with `X` which the helper of `account` gets: the sink's `response_headers` (EXT-135). No other is passed on.
@@ -220,6 +239,7 @@ impl NetService {
 
     /// The add-on stopped: its big answers are dropped from the spool and the features are off until the next `hello` (EXT-110, EXT-418).
     pub fn end_link(&self) {
+        self.writes.close_all();
         self.set_large_answers(false);
         self.set_tail_answers(false);
         let entries: Vec<Large> = lock(&self.large).drain().map(|(_, l)| l).collect();
@@ -466,6 +486,7 @@ impl NetService {
         req.session_cookies = lock(&self.session).as_ref().and_then(|jar| jar.get(&p.account)).and_then(|j| j.header());
         req.follow = p.follow;
         req.read_only = lock(&self.read_only).clone();
+        req.write = self.writes.pass(&p.account);
         req.tail = p.tail_bytes.map(|t| t as usize);
         let sent = p.body.as_ref().map_or(0, |b| b.len() as u64) + req.upload.as_ref().and_then(|file| std::fs::metadata(file).ok()).map_or(0, |m| m.len());
         let mut reply = request(&account, &req).map_err(failed)?;

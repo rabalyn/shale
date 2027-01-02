@@ -578,6 +578,26 @@ fn ext_442_an_update_that_drops_read_only_or_adds_a_post_path_asks_again() {
     assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE), "the old version is still the one in use");
 }
 
+// spec: EXT-028, EXT-593
+#[test]
+fn ext_593_an_update_that_adds_or_widens_a_write_form_asks_again() {
+    let reading = |forms: &[(&str, &str)]| {
+        let forms: String = forms.iter().map(|(m, p)| format!("[[shared_lists.write]]\nmethod = \"{m}\"\npath = \"{p}\"\n")).collect();
+        toml::from_str::<Manifest>(&format!("read_only = true\n{}\n[shared_lists]\nname = \"Lists\"\nicon = \"list\"\n{forms}", good_manifest("zammad", SHALE, ""))).unwrap()
+    };
+    let none = reading(&[]);
+    let put = reading(&[("PUT", "/api/a/1")]);
+    let wider = reading(&[("PUT", "/api/a/{id}")]);
+    let other = reading(&[("DELETE", "/api/a/1")]);
+    let both = reading(&[("PUT", "/api/a/1"), ("DELETE", "/api/a/1")]);
+    for (old, new) in [(&none, &put), (&put, &wider), (&put, &other), (&put, &both)] {
+        assert_eq!(widened_reads(old, new), Some("shared_lists.write"));
+    }
+    for (old, new) in [(&put, &put), (&put, &none), (&both, &put)] {
+        assert_eq!(widened_reads(old, new), None);
+    }
+}
+
 // spec: EXT-028, EXT-490
 #[test]
 fn ext_490_an_update_that_adds_or_widens_the_storage_asks_again() {

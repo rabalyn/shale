@@ -17,7 +17,7 @@ use super::pictures::{picture_shapes, PictureEnv, PictureState};
 use super::stroke::{dash_pattern, dashed_box, stroke_part, StrokeSpec, MAX_DASHES_PER_PAGE, MIN_WIDTH_PX};
 use super::text::{laid_out_chars, text_shapes, TextEnv};
 use crate::diagram_canvas::View;
-use eframe::egui::{Align2, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use eframe::egui::{Align2, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use shale_source_protocol as proto;
 use std::collections::HashSet;
 
@@ -76,7 +76,7 @@ pub fn paint_page(painter: &Painter, pv: &PageView) {
     painter.extend(shapes);
     if left_out {
         let at = painter.clip_rect().left_bottom() + Vec2::new(6.0, -6.0);
-        painter.text(at, Align2::LEFT_BOTTOM, crate::i18n::tr("diagram-texts-not-drawn"), FontId::proportional(13.0), pv.look.text);
+        painter.text(at, Align2::LEFT_BOTTOM, crate::i18n::tr("diagram-texts-not-drawn"), crate::theme::body_font(), pv.look.text);
     }
 }
 

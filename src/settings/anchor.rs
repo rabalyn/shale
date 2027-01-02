@@ -60,9 +60,15 @@ pub fn begin(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(seen_id(), Seen::default()));
 }
 
-/// The end of a frame of the dialog: a jump to an anchor that the page did not draw (a font of one
-/// area while one font is used for all) goes to the row's fallback; a jump that has run out ends.
-pub fn end(ctx: &Context) {
+/// The end of a frame of the dialog: the page is scrolled to the anchor of a jump; a jump to an anchor that the page
+/// did not draw (a font of one area while one font is used for all) goes to the row's fallback; a jump that has run
+/// out ends.
+///
+/// The scroll is asked for here, with a `ui` outside the areas of a page: egui's `ScrollArea` takes the targets of
+/// both directions when it ends, also the one it does not scroll, so what [`mark`] asks for on the Keybindings tab,
+/// inside an area that scrolls sideways, never reaches the page.
+pub fn end(ui: &Ui) {
+    let ctx = ui.ctx();
     let Some(mut jump) = ctx.data(|d| d.get_temp::<Jump>(jump_id())) else { return };
     if jump.id.is_empty() {
         return;
@@ -72,14 +78,22 @@ pub fn end(ctx: &Context) {
         return;
     }
     let seen: Seen = ctx.data(|d| d.get_temp(seen_id())).unwrap_or_default();
-    if !jump.retargeted && !seen.0.iter().any(|(id, _)| *id == jump.id) {
-        // (the page of the row's tab was drawn in this frame, or the jump would have no tab)
-        if let Some(fallback) = registry::entry(&jump.id).and_then(|e| e.fallback) {
-            jump.id = fallback.to_string();
-            jump.retargeted = true;
-            jump.scroll_frames = SCROLL_FRAMES;
+    match seen.0.iter().find(|(id, _)| *id == jump.id) {
+        Some((_, rect)) if jump.scroll_frames > 0 => {
+            ui.scroll_to_rect(rect.expand(8.0), Some(Align::Center));
+            jump.scroll_frames -= 1;
             ctx.data_mut(|d| d.insert_temp(jump_id(), jump));
         }
+        None if !jump.retargeted => {
+            // (the page of the row's tab was drawn in this frame, or the jump would have no tab)
+            if let Some(fallback) = registry::entry(&jump.id).and_then(|e| e.fallback) {
+                jump.id = fallback.to_string();
+                jump.retargeted = true;
+                jump.scroll_frames = SCROLL_FRAMES;
+                ctx.data_mut(|d| d.insert_temp(jump_id(), jump));
+            }
+        }
+        _ => {}
     }
     ctx.request_repaint();
 }
@@ -112,11 +126,10 @@ pub fn mark(ui: &Ui, id: &str, rect: Rect) {
     }
     let ctx = ui.ctx();
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Seen>(seen_id()).0.push((id.to_string(), rect)));
-    let Some(mut jump) = ctx.data(|d| d.get_temp::<Jump>(jump_id())).filter(|j| j.id == id) else { return };
+    let Some(jump) = ctx.data(|d| d.get_temp::<Jump>(jump_id())).filter(|j| j.id == id) else { return };
     if jump.scroll_frames > 0 {
+        // for an area around the anchor, such as the one that scrolls sideways; [`end`] counts and scrolls the page
         ui.scroll_to_rect(rect.expand(8.0), Some(Align::Center));
-        jump.scroll_frames -= 1;
-        ctx.data_mut(|d| d.insert_temp(jump_id(), jump.clone()));
     }
     let k = intensity(now(ctx) - jump.started, steady(ctx));
     if k > 0.0 {

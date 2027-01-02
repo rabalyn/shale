@@ -12,6 +12,8 @@
 # and its ancestors (it was `main` when the check was introduced). SHALE_ISSUE_CHECK_CUTOFF
 # replaces it (the test does).
 set -u
+# A git call that fails must not read as "nothing to check".
+stop() { echo "error: git $1 failed, nothing was checked" >&2; exit 2; }
 CUTOFF="${SHALE_ISSUE_CHECK_CUTOFF:-dbad07dfe05e8f34a137781c2d9b7277fd1c2b3e}"
 # `SEC-B13`, `SEC-060`: upper case, not part of a longer word (`RUSTSEC-2026-0001`, `SECTION-1`).
 SEC_REF='(^|[^A-Za-z0-9_-])SEC-(B[0-9]+|[0-9]{3})($|[^A-Za-z0-9_-])'
@@ -35,9 +37,10 @@ BAD=0
 CHECKED=0
 set -- "$HEAD_REV" --not "$CUTOFF"
 [ -z "$BASE" ] || set -- "$@" "$BASE"
-for c in $(git rev-list --no-merges "$@"); do
+REVS=$(git rev-list --no-merges "$@") || stop rev-list
+for c in $REVS; do
   CHECKED=$((CHECKED + 1))
-  MSG=$(git log -1 --format=%B "$c")
+  MSG=$(git log -1 --format=%B "$c") || stop log
   case "$MSG" in "no-issue:"*) continue ;; esac
   printf '%s\n' "$MSG" | grep -Eq '#[0-9]+' && continue
   printf '%s\n' "$MSG" | grep -Eq "$SEC_REF" && continue

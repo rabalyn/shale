@@ -82,7 +82,7 @@ fn take_file(tree: &TreeGuard, root: &Path, old: &Path, new: &Path, problems: &m
     };
     let written = crate::vault::write_path(root, new).map_err(|e| e.to_string()).and_then(|p| {
         if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            crate::fsutil::make_dirs_in(root, dir).map_err(|e| e.to_string())?;
         }
         crate::fsutil::write_atomic(&p, &bytes).map_err(|e| e.to_string())
     });

@@ -243,7 +243,8 @@ pub fn test_page(vault: &Vault, set: &SetInfo) -> Result<(String, Document), Str
             );
         }
     }
-    let opts = crate::pdf::export::ExportOptions::for_note();
+    // (the test page holds no drawing)
+    let opts = crate::pdf::export::ExportOptions::note(std::sync::Arc::new(crate::shapes::makers::Lookup::new(vault.root.clone(), Vec::new())));
     let doc = tracing::info_span!("flow.tex_setup.test_page", peer = "vault").in_scope(|| writer::write(&writer::Request { vault, rel: Path::new(TEST_NAME), text: TEST_NOTE, opts: &opts, set, kind, fields: &fields, fonts: None }))?;
     Ok((id.clone(), doc))
 }

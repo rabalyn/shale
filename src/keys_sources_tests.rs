@@ -12,12 +12,12 @@ fn b(s: &str) -> Binding {
 #[test]
 fn ext_067_the_scopes_of_mail_chat_and_the_forge_tree_are_registered_from_inside_the_binary_under_core_keys() {
     let keys: Vec<String> = sources().iter().map(|(k, _)| k.to_string()).collect();
-    assert_eq!(keys, ["shale/mail_view", "shale/chat_box", "shale/forge_tree"]);
+    assert_eq!(keys, ["shale/mail_view", "shale/chat_box", "shale/forge_tree", "shale/shared_lists"]);
     assert_eq!(SourceScope::MAIL_VIEW.key(), &Key::core("mail_view").unwrap());
     assert_eq!(SourceScope::of_key(SourceScope::CHAT_BOX.key()), Some(SourceScope::CHAT_BOX));
     assert_eq!((Scope::MAIL_VIEW, Scope::CHAT_BOX), (Scope::Source(SourceScope::MAIL_VIEW), Scope::Source(SourceScope::CHAT_BOX)));
     assert_eq!((Scope::MAIL_VIEW.label(), Scope::CHAT_BOX.label()), ("Mail view", "Chat input box (text box has the keyboard)"));
-    assert_eq!(Scope::ALL.iter().filter(|s| s.source_desc().is_some()).count(), 3, "the list of the keybindings shows all three");
+    assert_eq!(Scope::ALL.iter().filter(|s| s.source_desc().is_some()).count(), 4, "the list of the keybindings shows all four");
     assert!(Scope::Global.source_desc().is_none());
 }
 
@@ -94,9 +94,10 @@ fn ext_067_the_actions_of_mail_chat_and_the_forge_tree_are_registered_from_insid
     let at = |id: &str| all.iter().position(|i| *i == id).unwrap();
     assert_eq!(at("chat.bold"), at("note.replace") + 1);
     assert_eq!(at("chat.link") + 1, at("normal.alternate_view"));
-    assert_eq!((at("list.filter_form") + 1, at("list.filter_form") + 2), (at("forge.star"), at("mail.reply_all")));
+    assert_eq!((at("list.filter_form") + 1, at("list.filter_form") + 2), (at("forge.star"), at("shared_lists.up")));
+    assert_eq!(at("shared_lists.waiting") + 1, at("mail.reply_all"));
     assert_eq!(all.last(), Some(&"mail.menu"));
-    let of_a_source = |id: &str| ["mail.", "chat.", "forge."].iter().any(|p| id.starts_with(p));
+    let of_a_source = |id: &str| ["mail.", "chat.", "forge.", "shared_lists."].iter().any(|p| id.starts_with(p));
     assert_eq!(all.iter().filter(|id| of_a_source(id)).count(), keys.len());
     assert!(!crate::keys::DEFS.iter().any(|d| of_a_source(d.id)), "the table of the core has none");
 }

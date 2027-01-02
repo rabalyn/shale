@@ -35,6 +35,13 @@ Keep a vault on several computers with git. Back to [[Start here]]. The easy way
   fetches, merges and pushes. Commit messages read `Sync from <computer>: 3 file(s)`, with an
   optional prefix and suffix, and end with the lines `Shale-Reason:` and `Shale-Device:` (the computer's name).
   Without a remote, Shale only keeps a local history.
+- What comes from the server is checked before it gets into your vault: the git that talks to the server works in a
+  temporary folder of its own, on Linux, macOS and Windows alike. The first download of a big vault therefore needs its
+  size on the disk twice for a while. When two syncs of a vault meet, one says that the branches moved meanwhile: sync again.
+- Shale uses your system's proxy for a sync, not the one in git's configuration (`http.proxy`, `core.gitProxy`). The
+  other settings that git needs for a server count (`http.*`, `insteadOf`, an `includeIf` for the vault's folder).
+- A vault that borrows its git data from another repository (a clone made with `--shared` or `--reference`) is not synced.
+  Run `git repack -a -d` in the vault and then delete `.git/objects/info/alternates`; the vault has its own copy after that.
 - Besides the sync's commits, Shale makes a small commit of a note when you save it, stop typing or close it,
   so that you can go back to an earlier version ([[File history]]). The sync pushes them as they are, and
   a vault without a git repository gets the same history on this computer, outside the vault. When you
@@ -132,9 +139,13 @@ reads which files it leaves alone.
   file changes). It reads a file the way the vault does (a note or text file in Windows-1252 or another single-byte encoding is read
   with its umlauts too). A file it cannot read as text (for example UTF-16, or a note with damaged text) is not looked into: it
   waits too, and the list says so; **exclude** it, convert it to UTF-8, or push it anyway after you looked at it. It does not look
-  into pictures or PDFs and does not find everything. While a note in one of your private folders cannot be read, Shale cannot
-  tell which files it links: a picture or file that is new in this push and that no readable note links waits too, and the list
-  names that note. Make the note readable (convert it to UTF-8), **exclude** the file, or push it anyway after you looked at it.
+  into pictures or PDFs and does not find everything. While a note cannot be read, in whatever folder, Shale cannot
+  tell which files it links, so it looks for their names in the bytes of the note's file: a picture or other file that the note
+  may link waits too, new or changed, also when a readable note shows it, and the list names the unreadable note. If nothing at
+  all can be read of the note (it cannot be opened, or it is larger than 4 MB), every picture and other file of the push waits.
+  While such a note lies in one of your private folders, a file that is new in this push and that no readable note links waits
+  as well, also when its name is not found. Make the note readable (convert it to UTF-8), **exclude** the file, or push it
+  anyway after you looked at it.
   The same holds for a note in one of your address books that cannot be read (damaged text, for example): Shale cannot tell
   whether another file holds that person's name or address, so a file that nothing else holds waits too, and the list names the
   note. Convert the contact note to UTF-8 to end it, **exclude** the files, or push them anyway. Shale's own files
@@ -183,10 +194,10 @@ reads which files it leaves alone.
 A repository can carry settings that make git start programs (a filter, an alias, a pager, a diff program), and a vault that came from someone else is a repository you did not write. So where your system can (see Settings reference → Programs run confined), Shale starts git in a sandbox:
 
 - **A local step** (commit, merge, history, restore, purge, the Git LFS filters) can read the system, git's own folders, your git settings (`~/.gitconfig`, `~/.config/git`, `/etc/gitconfig` and the files they include, and the files they name, such as `core.excludesFile` and `core.attributesFile`) and the programs on your `PATH`. It can write only the vault (with its history), a private temporary folder and `/dev/null`. It has no network. A setting of the repository that tries to read another file of yours, such as a note outside the vault or your keys, fails.
-- **A step that talks to a remote** (fetch, push, Git LFS download and upload, the publish of a site) can also read the entries of the system's settings listed below for its kind of remote, `~/.ssh` (config, keys, `known_hosts`, which it may add a host to) and use the network: to the port of the remote (22 for ssh unless the address names another) and to 443 and 80 for LFS. When you use a proxy, a `ProxyCommand` or `ProxyJump`, a `Port` or `Include` in `~/.ssh/config`, or an `insteadOf` rewrite, Shale cannot tell which port a host uses, so it allows any port; the files stay confined. A remote in a folder of your computer (a path or a `file://` address) needs no network, and only that repository's own folder is added (for a repository with a work tree, only its `.git` folder, not the files of the work tree), and only when it really is a git repository (resolving links) that is not your home, a folder above it, the vault, `~/.ssh`, `~/.gnupg` or Shale's own folders: a repository you were handed cannot name your home as its remote to get write access to it.
+- **A step that talks to a remote** (fetch, push, Git LFS download and upload, the publish of a site) can also read the entries of the system's settings listed below for its kind of remote, over ssh `~/.ssh` (config, keys, `known_hosts`, which it may add a host to; a step over https gets nothing of it, unless an `insteadOf` in a git configuration may turn the address into one of ssh), and use the network: to the port of the remote (22 for ssh unless the address names another) and to 443 and 80 for LFS. When you use a proxy, a `ProxyCommand` or `ProxyJump`, a `Port` or `Include` in `~/.ssh/config`, or an `insteadOf` rewrite, Shale cannot tell which port a host uses, so it allows any port; the files stay confined. A remote in a folder of your computer (a path or a `file://` address) needs no network, and only that repository's own folder is added (for a repository with a work tree, only its `.git` folder, not the files of the work tree), and only when it really is a git repository (resolving links) that is not your home, a folder above it, the vault, `~/.ssh`, `~/.gnupg` or Shale's own folders: a repository you were handed cannot name your home as its remote to get write access to it.
 - **What git reads of the system's settings.** Git does not get the whole `/etc` folder, which also holds files such as `shadow`, private keys and the host keys of the computer. It gets only the entries it uses: the files of the loader and the time zone (`localtime`, so your commits carry your own time zone), `gitconfig` and `gitattributes`; over https the folders with the system's certificates (`ssl/certs`, `pki/tls/certs`, `pki/ca-trust`, `ca-certificates` and the settings of OpenSSL and the crypto policy); over ssh the system's `ssh_config` (with the files it includes), `ssh_known_hosts`, and `passwd`, `group` and `nsswitch.conf`, so that an account that only the system's directory service knows is found. If your system keeps a certificate file elsewhere, a link inside a certificate folder to such a file works, and so does a file that you name in `SSL_CERT_FILE` or in your **own** git settings (`http.sslCAInfo`, `http.sslCAPath`, `http.sslCert`, `http.sslKey`); these certificate files are read only by the steps that use https, never by a local step. The settings of the repository itself never widen what git may read. Kerberos (`/etc/krb5.conf`) is not read. When a certificate check fails and Shale finds no certificate folder of the system, the message lists the places it looked at and names `SSL_CERT_FILE`.
 - Your own setup keeps working: `GIT_SSH_COMMAND`, `SSH_AUTH_SOCK` (an ssh-agent), proxies, the token that Shale hands over, and credential helpers (`store`, the macOS keychain) reach git as before. A step that talks to a remote sees only two sockets of your desktop: Shale's own password channel and your ssh-agent (`SSH_AUTH_SOCK`); the session bus, Docker, X11 and the other sockets are hidden from it, so a helper that needs the desktop's keyring (libsecret) does not work there, and Shale's own token does.
-- What does not work: an ssh key or an ssh config outside `~/.ssh`, a `ControlMaster` socket outside `~/.ssh`, a credential helper that keeps its own files in another folder (the Git Credential Manager's store), a hook or filter that needs a file of your home, and a `post-receive` hook of a remote that is a folder of this computer (it runs inside git's sandbox, so it cannot write outside that folder; a server on another computer runs its hooks itself and is not affected). The step fails with a "permission denied" from git. These are rare; tell us if your setup is one of them.
+- What does not work: an ssh key or an ssh config outside `~/.ssh`, a `ControlMaster` socket outside `~/.ssh`, a credential helper that keeps its own files in another folder (the Git Credential Manager's store), a hook or filter that needs a file of your home, a file outside the vault that the vault's own `.git/config` includes (put the `include` into your own git configuration instead), and a `post-receive` hook of a remote that is a folder of this computer (it runs inside git's sandbox, so it cannot write outside that folder; a server on another computer runs its hooks itself and is not affected). The step fails with a "permission denied" from git. These are rare; tell us if your setup is one of them.
 
 On Windows git is not confined yet.
 
@@ -201,6 +212,17 @@ On Windows git is not confined yet.
   the middle of something you started (a merge, a rebase). The one force push Shale knows is the
   purge of deleted chat messages from the synced history, which is off until you turn it on and
   asks before every run (see [[Chat]], *Deleted messages*).
+- **A folder on a drive or share of its own that is away is not taken for deleted.** When a folder inside the vault is a USB drive or a
+  network share and it is not connected, or connected but empty, the sync stops, commits and sends nothing, and names the folder; the file history
+  keeps its files, and no site or push is made without them. Connect it and sync again. If the folder is meant to go, or is a plain folder now because
+  you copied the files to your disk, press **It is meant to go** in Settings → Add-ons → Sync, or run
+  `shale sync drop-folder <folder>`: the next sync then deletes on the remote too the files that are not in the folder (their versions stay in the history). Shale learns
+  about such a folder at the first sync that ends well, or the first save that the file history keeps, while it is connected; before that, an empty
+  folder in its place is not noticed. It is forgotten when the vault itself is renamed or moved, until the next sync, and on Windows a drive that is
+  mounted into a folder (without a drive letter) is not recognised yet. A vault that does not sync has the button in the same place: its site waits for the drive too.
+- **Nothing is written below such a folder while its drive is away.** Saving, new notes, attachments, moving and deleting there fail and
+  say why; what you typed stays in its tab and is saved when the drive is back (or goes to the recovery folder when you quit before). The
+  same limit applies: a drive that no sync and no save kept by the file history has seen yet is not known.
 - Edits you type while a sync runs are never overwritten: your text is saved as a conflict copy
   next to the new version. The same holds for a text that another program, or another computer
   on a shared folder, writes into a note while the sync merges it.

@@ -3,6 +3,8 @@
 //! text a field holds while it has the focus.
 
 use super::offers;
+use crate::clickable::ComboBoxPointer;
+use crate::i18n::tr_args;
 use crate::properties::{self, Card, PropType, Value};
 use crate::reader::ReaderAction;
 use crate::theme;
@@ -25,7 +27,7 @@ fn open_id(rel: &Path) -> Id {
 
 /// The "Edit" / "Done" button of a card; true when it was clicked.
 pub fn toggle(ui: &mut Ui, on: bool) -> bool {
-    let t = RichText::new(if on { "Done" } else { "Edit" }).small().color(theme::palette().muted);
+    let t = RichText::new(if on { "Done" } else { "Edit" }).color(theme::palette().muted);
     let r = crate::clickable::clickable(ui, egui::Label::new(t));
     r.on_hover_text(if on { "Stop editing the properties" } else { "Edit the properties" }).clicked()
 }
@@ -67,7 +69,7 @@ pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &
             // safe, EDIT-182): the row says why
             if let Some(declared) = vault.prop_types.get(key).filter(|d| *d != ty) {
                 if let properties::Conversion::Left(why) = properties::convert(values, plain, declared) {
-                    ui.label(RichText::new(why).small().color(theme::palette().muted));
+                    ui.label(RichText::new(why).color(theme::palette().muted));
                 }
             }
         });
@@ -80,7 +82,7 @@ pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &
 /// cannot be typed here.
 fn type_button(ui: &mut Ui, key: &str, ty: PropType, by_obsidian: bool) -> Option<ReaderAction> {
     let mut chosen = None;
-    let r = ui.menu_button(RichText::new(ty.label()).small().color(theme::palette().muted), |ui| {
+    let r = ui.menu_button(RichText::new(ty.label()).color(theme::palette().muted), |ui| {
         for t in PropType::ALL {
             if ui.add_enabled(!by_obsidian, egui::Button::selectable(t == ty, t.label())).clicked() {
                 chosen = Some(ReaderAction::DeclareType { key: key.to_string(), ty: t });
@@ -125,7 +127,7 @@ fn add_property(ui: &mut Ui, vault: &Vault, rel: &Path, present: &[&str], out: &
         let declared = vault.prop_types.get(&typed);
         let ty = declared.unwrap_or(chosen);
         ui.add_enabled_ui(declared.is_none(), |ui| {
-            egui::ComboBox::from_id_salt(type_id).selected_text(ty.label()).width(110.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(type_id).selected_text(ty.label()).width(110.0).show_pointer(ui, |ui| {
                 for t in PropType::ALL {
                     ui.selectable_value(&mut chosen, t, t.label());
                 }
@@ -194,33 +196,70 @@ fn checkbox(ui: &mut Ui, key: &str, mut on: bool) -> Option<ReaderAction> {
     r.changed().then(|| set(key, Value::Checkbox(on))).flatten()
 }
 
+/// What a one-line field holds while it is typed in: the text, what the property held when the typing began, and the other value the
+/// person was shown beside the text since the field was left.
+#[derive(Clone, Default)]
+struct Typed {
+    from: String,
+    text: String,
+    seen: Option<String>,
+}
+
 /// A one-line field: it shows `current` until it has the focus, and gives back what was typed when it loses it (Enter
-/// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing.
+/// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing. When the property changed
+/// meanwhile (a sync, another tab), a field nobody typed in shows the new value, and typed text is not written over it: it stays in the field
+/// with the value the property has now beside it, and going into the field and leaving it once more writes it (EDIT-510).
 pub(super) fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: impl Fn(&str) -> bool) -> Option<String> {
     let id = Id::unique((ui.scope_id(), "shale-property-field", rel, key));
-    let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| current.to_string());
+    let kept: Option<Typed> = ui.ctx().data(|d| d.get_temp(id));
+    let Typed { mut from, text: mut buf, mut seen } = kept.filter(|t| t.text != t.from || t.seen.is_some()).unwrap_or_else(|| Typed { from: current.to_string(), text: current.to_string(), seen: None });
+    let before = buf.clone();
     let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).desired_width(160.0));
     let held = offers::held(ui, id);
+    let keep = |ui: &Ui, from: &str, text: String, seen: Option<String>| ui.ctx().data_mut(|d| d.insert_temp(id, Typed { from: from.to_string(), text, seen }));
+    if !r.has_focus() && !r.lost_focus() && !held && before != current {
+        ui.label(RichText::new(tr_args("property-changed-meanwhile", &[("value", current)])).color(theme::palette().muted));
+        if seen.as_deref() != Some(current) {
+            seen = Some(current.to_string());
+            keep(ui, &from, before, seen.clone());
+        }
+    }
+    // only a field gone into again goes on from the value shown beside it: egui says for two frames that a field was left
+    if r.has_focus() {
+        from = seen.take().unwrap_or(from);
+    }
+    let forget = |ui: &Ui| ui.ctx().data_mut(|d| d.remove_temp::<Typed>(id));
     if let Some(value) = offers::values(ui, id, r.has_focus() || held, rel, key, if buf == current { "" } else { &buf }) {
-        ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
+        if from != current && value != current {
+            keep(ui, &from, value, Some(current.to_string()));
+            return None;
+        }
+        forget(ui);
         return (value != current && valid(&value)).then_some(value);
     }
     if held && r.lost_focus() {
-        ui.ctx().data_mut(|d| d.insert_temp(id, buf));
+        keep(ui, &from, buf, seen);
         return None;
     }
     let escaped = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
     if r.lost_focus() || escaped {
-        ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
+        forget(ui);
         if escaped {
             r.surrender_focus();
             return None;
         }
         let buf = buf.trim().to_string();
-        return (buf != current && valid(&buf)).then_some(buf);
+        if buf == current || buf == from.trim() || !valid(&buf) {
+            return None;
+        }
+        if from != current {
+            keep(ui, &from, buf, Some(current.to_string()));
+            return None;
+        }
+        return Some(buf);
     }
     if r.has_focus() || r.changed() {
-        ui.ctx().data_mut(|d| d.insert_temp(id, buf));
+        keep(ui, &from, buf, seen);
     }
     None
 }
@@ -237,8 +276,8 @@ fn list(ui: &mut Ui, rel: &Path, key: &str, values: &[String]) -> Option<ReaderA
             .inner_margin(egui::Margin::symmetric(7, 1))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(item).small().color(theme::palette().tag));
-                    crate::clickable::clickable(ui, egui::Label::new(RichText::new("✕").small().color(theme::palette().muted))).on_hover_text("Remove").clicked()
+                    ui.label(RichText::new(item).color(theme::palette().tag));
+                    crate::clickable::clickable(ui, egui::Label::new(RichText::new("✕").color(theme::palette().muted))).on_hover_text("Remove").clicked()
                 })
                 .inner
             })

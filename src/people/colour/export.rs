@@ -36,7 +36,7 @@ pub fn use_vault(vault: &Vault) {
 
 /// [`use_vault`] for a vault that is not open yet: the command line's builtin PDF, which opens the vault in the core.
 pub fn use_root(root: &Path) -> Result<(), String> {
-    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+    let vault = Vault::open_existing(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     use_vault(&vault);
     Ok(())
 }

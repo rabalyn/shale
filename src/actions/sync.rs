@@ -2,6 +2,7 @@
 //! git sync add-on's action (`gitsync::action`).
 
 use super::{Ctx, Failure, Outcome};
+use crate::cli::parse::Invocation;
 use crate::git;
 use serde_json::json;
 
@@ -30,6 +31,18 @@ pub fn status(ctx: &Ctx) -> Result<Outcome, Failure> {
     text.push('.');
     let data = json!({ "vault": vault, "repository": true, "branch": s.branch, "remote": s.remote, "changed": s.changed, "ahead": s.ahead, "behind": s.behind });
     Ok(Outcome::new(text, data))
+}
+
+/// `sync drop-folder` (SYNC-264): the drive inside the vault that is away is meant to go.
+pub fn drop_folder(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+    let vault = ctx.vault(None)?;
+    let folder: std::path::PathBuf = std::path::Path::new(inv.arg(0).unwrap_or_default()).components().collect();
+    git::drives::drop_folder(&vault, &folder)?;
+    let name = git::names::show(&folder);
+    Ok(Outcome::new(
+        format!("\"{name}\" is meant to go: it is a folder like any other from now on, and the next sync takes the files that are not in it for deleted. Their versions stay in the history."),
+        json!({ "vault": vault, "folder": name }),
+    ))
 }
 
 #[cfg(test)]

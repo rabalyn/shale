@@ -698,7 +698,7 @@ mod tests {
             drop(first);
         });
         // a long grace time, so that no load of the machine ends it before the thread gives the lock back (DEV-130)
-        assert!(matches!(claim(&dir, Duration::from_secs(60)), Claim::Owner(_)), "the second start waited for the end of the first");
+        assert!(matches!(claim(&dir, test_dir::HANG_GUARD), Claim::Owner(_)), "the second start waited for the end of the first");
         ender.join().unwrap();
     }
 
@@ -747,10 +747,10 @@ mod tests {
     }
 
     fn wait_for(h: &Handover) -> Vec<Vec<PathBuf>> {
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             let got = h.take();
-            if !got.is_empty() || t.elapsed() > Duration::from_secs(3) {
+            if !got.is_empty() || Instant::now() > end {
                 return got;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -762,12 +762,13 @@ mod tests {
 
     impl Raw {
         fn new(dir: &Path) -> Raw {
-            Raw::try_new(dir, Duration::from_secs(1)).expect("a connection")
+            Raw::try_new(dir, test_dir::HANG_GUARD).expect("a connection")
         }
 
         fn try_new(dir: &Path, wait: Duration) -> Option<Raw> {
             let mut s = socket::connect(dir, wait).ok()?;
-            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            // (macOS answers EINVAL when the other end has closed already, as it does with a connection too many)
+            s.set_read_timeout(Some(test_dir::HANG_GUARD)).ok()?;
             Some(Raw(BufReader::new(s)))
         }
 
@@ -816,9 +817,9 @@ mod tests {
         let h = listen(&dir).unwrap();
         assert!(!h.take_clips());
         assert!(ping_clips(&dir));
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !h.take_clips() {
-            assert!(t.elapsed() < Duration::from_secs(30), "the ping arrived");
+            assert!(Instant::now() < end, "the ping arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!h.take_clips(), "once");
@@ -923,9 +924,9 @@ mod tests {
         // the ninth is closed without an answer (or, with a pipe, finds no instance to connect to)
         assert!(!served(&dir), "a ninth connection is not served");
         held.pop();
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !served(&dir) {
-            assert!(t.elapsed() < Duration::from_secs(30), "a place came free");
+            assert!(Instant::now() < end, "a place came free");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -949,13 +950,13 @@ mod tests {
     /// The window of a test: the first command that arrives is handed to `f` on a thread of its own.
     fn answer_with(h: Handover, f: impl FnOnce(Call) + Send + 'static) -> std::thread::JoinHandle<Handover> {
         std::thread::spawn(move || {
-            let t = Instant::now();
+            let end = Instant::now() + test_dir::HANG_GUARD;
             loop {
                 if let Some(call) = h.take_calls().pop() {
                     f(call);
                     return h;
                 }
-                assert!(t.elapsed() < Duration::from_secs(30), "a command arrived");
+                assert!(Instant::now() < end, "a command arrived");
                 std::thread::sleep(Duration::from_millis(5));
             }
         })
@@ -1005,8 +1006,8 @@ mod tests {
         let h = listen(&dir).unwrap();
         let (seen, rx) = channel();
         let window = answer_with(h, move |call| {
-            let t = Instant::now();
-            while !call.cancel.is_cancelled() && t.elapsed() < Duration::from_secs(5) {
+            let end = Instant::now() + test_dir::HANG_GUARD;
+            while !call.cancel.is_cancelled() && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(5));
             }
             seen.send(call.cancel.is_cancelled()).unwrap();
@@ -1016,7 +1017,7 @@ mod tests {
         c.send(&line.to_string());
         std::thread::sleep(Duration::from_millis(100));
         drop(c);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "Ctrl-C of the command cancels it");
+        assert_eq!(rx.recv_timeout(test_dir::HANG_GUARD), Ok(true), "Ctrl-C of the command cancels it");
         window.join().unwrap();
     }
 
@@ -1043,9 +1044,9 @@ mod tests {
             let dir = dir.to_path_buf();
             move || run_action(&dir, &typed(&["vault", "check"]), &mut |_| {})
         });
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while h.take_calls().is_empty() {
-            assert!(t.elapsed() < Duration::from_secs(30), "the command arrived");
+            assert!(Instant::now() < end, "the command arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(h);

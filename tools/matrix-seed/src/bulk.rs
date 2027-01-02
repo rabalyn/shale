@@ -66,7 +66,7 @@ fn text_of(index: u32, n: u64) -> String {
 
 /// Takes one message from what `max_new` allows; false when none is left.
 fn take(left: &AtomicU64) -> bool {
-    left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1)).is_ok()
+    left.try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1)).is_ok()
 }
 
 /// The room named `name` that anna is in, or a new encrypted one with tom invited; tom's side of it, joined.

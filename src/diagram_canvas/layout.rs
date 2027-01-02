@@ -79,7 +79,7 @@ fn segments_cross(a: Pos2, b: Pos2, c: Pos2, d: Pos2) -> bool {
     ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
-fn segment_hits_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
+pub fn segment_hits_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
     let r = r.shrink(2.0);
     if r.width() <= 0.0 || r.height() <= 0.0 {
         return false;
@@ -105,7 +105,12 @@ pub fn connection_segments(nodes: &[(String, Rect)], edges: &[(usize, usize)]) -
 /// Number of "overlapping connections": pairs of connections that cross, plus connections
 /// that run through a shape they don't belong to.
 pub fn count_crossings(nodes: &[(String, Rect)], edges: &[(usize, usize)]) -> usize {
-    let segs = connection_segments(nodes, edges);
+    let rects: Vec<Rect> = nodes.iter().map(|n| n.1).collect();
+    count_segment_crossings(&rects, edges, &connection_segments(nodes, edges))
+}
+
+/// [`count_crossings`] for connections that are drawn as `segs`, one for each edge.
+pub fn count_segment_crossings(rects: &[Rect], edges: &[(usize, usize)], segs: &[(Pos2, Pos2)]) -> usize {
     let mut n = 0;
     for i in 0..edges.len() {
         for j in (i + 1)..edges.len() {
@@ -118,8 +123,8 @@ pub fn count_crossings(nodes: &[(String, Rect)], edges: &[(usize, usize)]) -> us
                 n += 1;
             }
         }
-        for (k, node) in nodes.iter().enumerate() {
-            if k != edges[i].0 && k != edges[i].1 && segment_hits_rect(segs[i].0, segs[i].1, node.1) {
+        for (k, rect) in rects.iter().enumerate() {
+            if k != edges[i].0 && k != edges[i].1 && segment_hits_rect(segs[i].0, segs[i].1, *rect) {
                 n += 1;
             }
         }
@@ -144,6 +149,16 @@ pub struct LayoutResult {
     pub crossings_after: usize,
     /// How many ordering sweeps the search ran before it stopped.
     pub sweeps: usize,
+}
+
+/// The two layered layouts, top to bottom and left to right, each with the sweeps it took: for a caller that judges them itself.
+/// None when there is nothing to arrange.
+pub fn layouts(nodes: &[(String, Rect)], edges: &[(usize, usize)]) -> Option<[(Vec<Rect>, usize); 2]> {
+    if nodes.len() < 2 {
+        return None;
+    }
+    let origin = nodes.iter().map(|n| n.1).reduce(|a, b| a.union(b))?.min;
+    Some([true, false].map(|vertical| layered(nodes, edges, vertical, origin)))
 }
 
 /// Arrange shapes in layers along their connections with as few crossings as possible.

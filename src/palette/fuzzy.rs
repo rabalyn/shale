@@ -5,9 +5,10 @@ use super::{Item, RECENT_SHOWN};
 use crate::markdown::fuzzy_score;
 
 /// The score of `text` for a command: the best of its label, its group and the two together (so `git commit` finds
-/// the command "Commit" of the group "Git"); none when no letters match.
-pub fn score(text: &str, label: &str, group: &str) -> Option<i32> {
-    [fuzzy_score(text, label), fuzzy_score(text, group), fuzzy_score(text, &format!("{group} {label}"))].into_iter().flatten().max()
+/// the command "Commit" of the group "Git"), or of the words `also` that are never shown; none when no letters match.
+pub fn score(text: &str, label: &str, group: &str, also: &str) -> Option<i32> {
+    let also = (!also.is_empty()).then(|| fuzzy_score(text, also)).flatten();
+    [fuzzy_score(text, label), fuzzy_score(text, group), fuzzy_score(text, &format!("{group} {label}")), also].into_iter().flatten().max()
 }
 
 /// The names of `names` that match `text`, as their places, best first, then in their order (a choice step,
@@ -29,7 +30,7 @@ pub fn order(items: Vec<Item>, text: &str) -> Vec<Item> {
         recent.extend(rest);
         return recent;
     }
-    let mut scored: Vec<(i32, Item)> = items.into_iter().filter_map(|i| score(text, &i.label, &i.group).map(|s| (s, i))).collect();
+    let mut scored: Vec<(i32, Item)> = items.into_iter().filter_map(|i| score(text, &i.label, &i.group, &i.also).map(|s| (s, i))).collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.recent.unwrap_or(usize::MAX).cmp(&b.1.recent.unwrap_or(usize::MAX))).then_with(|| by_name(&a.1, &b.1)));
     scored.into_iter().map(|(_, i)| i).collect()
 }

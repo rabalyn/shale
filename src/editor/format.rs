@@ -1004,7 +1004,7 @@ mod tests {
         let mut cache = FormatCache::default();
         let (plain, _) = cache.highlight(&text, &[], &fonts(), &[], Some(0..0));
         assert!(!coloured(&plain), "plain monospace at first");
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         let done = loop {
             let (job, _) = cache.highlight(&text, &[], &fonts(), &[], Some(0..0));
             if coloured(&job) || std::time::Instant::now() > end {
@@ -1031,7 +1031,7 @@ mod tests {
         let code: String = (0..200).map(|i| format!("const typed121_{i}: number = {i};\n")).collect();
         let doc = |code: &str| format!("```ts\n{code}```\n");
         let keyword = crate::theme::palette().syntax(syntax::Kind::Keyword);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         let mut cache = FormatCache::default();
         let settled = |cache: &mut FormatCache, text: &str| loop {
             let (job, _) = cache.highlight(text, &[], &fonts(), &[], Some(0..0));

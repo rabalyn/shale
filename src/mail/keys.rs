@@ -3,7 +3,8 @@
 //! (scope Mail view); `MailView::handle_keys` calls in here.
 
 use crate::config::Config;
-use crate::keys::Action as KeyAction;
+use crate::key_badges::Badges;
+use crate::keys::{Action as KeyAction, Keymap};
 use crate::mail::compose::Kind;
 use crate::mail::compose_ui::{LocalOut, LocalView};
 use crate::mail::outbox::{DraftInfo, Item, State};
@@ -57,38 +58,43 @@ pub struct Kbd {
     pub scrolled_to: Option<crate::mail::ui::Pane>,
     /// The current key of every action of the mail view, for the hints (MAIL-072); refreshed each frame.
     pub hints: std::collections::HashMap<KeyAction, String>,
-    /// The letter of the Alt key of every button action, for the underline while Alt is held (MAIL-229); refreshed each frame.
-    pub mnemonics: std::collections::HashMap<KeyAction, char>,
+    /// The key badges of this frame (KEY-016, MAIL-229); set by the window before the view is drawn.
+    pub badges: Badges,
+    /// A text field had the keyboard when the view was last drawn.
+    pub(crate) typing: bool,
+    /// Drawn where the keys are not this view's (a pane without the focus, NAV-032): no key acts here.
+    /// Set before every `show`; unlike `away`, one view can be drawn with it and without it in one frame.
+    pub(crate) elsewhere: bool,
+    /// A reply or forward whose mail is being read (MAIL-264), and how many were asked for.
+    pub(crate) answering: Option<crate::mail::answering::Answering>,
+    pub(crate) answers: u64,
+}
+
+/// A press of Esc alone.
+pub(crate) fn is_esc(e: &egui::Event) -> bool {
+    matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, modifiers, .. } if !modifiers.any())
 }
 
 impl MailView {
     /// Remember the keys of the registry as they are now (MAIL-072).
     pub(crate) fn note_hints(&mut self, keys: &crate::keys::Keymap) {
         self.kbd.hints = crate::keys::defs().filter(|d| d.scope == crate::keys::Scope::MAIL_VIEW).filter_map(|d| keys.hint(d.action).map(|h| (d.action, h))).collect();
-        self.kbd.mnemonics = BUTTON_KEYS
-            .iter()
-            .filter_map(|&a| {
-                let c = keys.alt_chord(a)?;
-                let mut letters = c.key.symbol_or_name().chars();
-                letters.next().filter(|l| l.is_alphabetic() && letters.next().is_none()).map(|l| (a, l.to_ascii_lowercase()))
-            })
-            .collect();
     }
 
-    /// The label of a button of the open mail; while Alt is held the first letter that is the Alt key
-    /// of its action is underlined, none when the label has no such letter (MAIL-229).
-    pub(crate) fn mnemonic(&self, ui: &egui::Ui, label: &str, a: KeyAction) -> egui::WidgetText {
-        let at = self.kbd.mnemonics.get(&a).filter(|_| ui.input(|i| i.modifiers.alt)).and_then(|l| label.char_indices().find(|(_, c)| c.to_ascii_lowercase() == *l));
-        let Some((i, c)) = at else { return label.into() };
-        let color = if ui.is_enabled() { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
-        let font_id = egui::TextStyle::Button.resolve(ui.style());
-        let mut job = egui::text::LayoutJob::default();
-        let plain = egui::text::TextFormat { font_id: font_id.clone(), color, ..Default::default() };
-        let marked = egui::text::TextFormat { underline: egui::Stroke::new(1.0, color), ..plain.clone() };
-        job.append(&label[..i], 0.0, plain.clone());
-        job.append(&label[i..i + c.len_utf8()], 0.0, marked);
-        job.append(&label[i + c.len_utf8()..], 0.0, plain);
-        job.into()
+    /// An Esc of this frame took the keyboard from a text field: egui does that before anybody reads a key, so what was typed before the Esc in
+    /// the same frame would act on the mails (MAIL-061).
+    pub(crate) fn esc_left_a_field(&mut self, ctx: &egui::Context) -> bool {
+        std::mem::take(&mut self.kbd.typing) && !ctx.text_edit_focused() && ctx.input(|i| i.events.iter().any(is_esc))
+    }
+
+    /// The Alt key badge of `a` at `r`, a button of the mail view (KEY-016): only while the button is
+    /// enabled, wholly in view and nothing (a dialog, a menu, the compose window) covers the view.
+    pub(crate) fn button_badge(&self, ui: &egui::Ui, r: &egui::Response, a: KeyAction) {
+        let covered =
+            self.dialog || self.away || self.kbd.elsewhere || self.compose.is_some() || self.mover.is_some() || self.forever.is_some() || self.open_ask.is_some() || self.local_delete.is_some() || self.unsent_open || self.kbd.menu.is_some();
+        if r.enabled() && !covered && ui.clip_rect().contains_rect(r.rect) {
+            self.kbd.badges.paint_text(ui, r.rect, a);
+        }
     }
 
     /// An Alt key of a button of the open mail (MAIL-229): the same as a click on that button.
@@ -298,6 +304,14 @@ impl MailView {
                 entries.into_iter().map(|(k, l, a, key)| (k.to_string(), l.to_string(), MenuCmd::Act(a), hint(key))).collect()
             }
             MenuTarget::Draft(i) => vec![(format!("mail:draft-discard:{i}"), "Discard draft".to_string(), MenuCmd::DiscardDraft, hint(KeyAction::MAIL_DELETE))],
+        }
+    }
+
+    /// The menu key on a row of the mail view (MAIL-068): Menu / Shift+F10, which are read for the whole window
+    /// (`clickable::menu_key`), or a key that types, which the person set and which works here only (UX-003).
+    pub(crate) fn menu_by_key(&mut self, ui: &mut Ui, keys: &Keymap, beside_folders: bool) {
+        if beside_folders && !self.kbd.elsewhere && (crate::clickable::menu_key::take(ui.ctx()) || ui.input_mut(|i| keys.take(i, KeyAction::MAIL_MENU))) {
+            self.open_menu_by_key();
         }
     }
 

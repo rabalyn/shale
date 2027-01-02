@@ -592,7 +592,7 @@ fn host_panel(ui: &mut Ui, w: &Wizard) -> Option<Ask> {
         "The server shows these fingerprints. Compare one with the fingerprint that your provider publishes (GitHub, GitLab and Codeberg list theirs; for your own server ask whoever runs it). Trust the server only if it matches.",
     );
     for k in &ask.keys {
-        ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", k.kind, k.fingerprint)).monospace().size(11.0)).selectable(true).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", k.kind, k.fingerprint)).monospace()).selectable(true).wrap());
     }
     ui.horizontal(|ui| {
         if ui.button("Trust this server and continue").clicked() {
@@ -618,7 +618,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
     let mut changed = false;
     match w.step {
         Step::Choose => {
-            ui.label(egui::RichText::new("How do you want to keep your notes safe?").strong().size(15.0));
+            ui.label(egui::RichText::new("How do you want to keep your notes safe?").strong().size(theme::subheading_size()));
             ui.add_space(4.0);
             if !cx.git_ok {
                 theme::paragraph(ui, "Shale needs git for this, and there is none on this computer yet. Install it here; the choices appear as soon as git is there.");
@@ -645,7 +645,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
             }
         }
         Step::Server => {
-            ui.label(egui::RichText::new("Which server?").strong().size(15.0));
+            ui.label(egui::RichText::new("Which server?").strong().size(theme::subheading_size()));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 for (label, kind, host) in PRESETS {
@@ -674,7 +674,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
         }
         Step::SignIn => {
             let Some(server) = w.server.clone() else { return (None, false) };
-            ui.label(egui::RichText::new(format!("Sign in to {}", server.host)).strong().size(15.0));
+            ui.label(egui::RichText::new(format!("Sign in to {}", server.host)).strong().size(theme::subheading_size()));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 crate::clickable::pointer(ui.radio_value(&mut w.method, Method::Token, "A personal access token"));
@@ -723,7 +723,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
                     if let Some(k) = w.chosen_key() {
                         ui.add_space(4.0);
                         ui.label("Add this public key to your account on the server:");
-                        ui.add(egui::Label::new(egui::RichText::new(&k.public).monospace().size(11.0)).selectable(true).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(&k.public).monospace()).selectable(true).wrap());
                         ui.horizontal(|ui| {
                             if ui.button("Copy the public key").clicked() {
                                 ask = Some(Ask::Copy(k.public.clone()));
@@ -742,7 +742,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
         }
         Step::Repo => {
             let Some(server) = w.server.clone() else { return (None, false) };
-            ui.label(egui::RichText::new("Which repository holds your notes?").strong().size(15.0));
+            ui.label(egui::RichText::new("Which repository holds your notes?").strong().size(theme::subheading_size()));
             ui.add_space(4.0);
             if w.method == Method::Token && w.signed_in && server.has_api() {
                 if w.repos.is_empty() {
@@ -778,7 +778,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
             spinner_line(ui, &cx.busy);
         }
         Step::Test => {
-            ui.label(egui::RichText::new("Test the sync").strong().size(15.0));
+            ui.label(egui::RichText::new("Test the sync").strong().size(theme::subheading_size()));
             ui.add_space(4.0);
             if let Some(r) = w.remote.as_ref() {
                 theme::hint(ui, format!("Server: {}", git::hide_passwords(r)));
@@ -812,7 +812,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
             }
         }
         Step::Done => {
-            ui.label(egui::RichText::new("Done").strong().size(15.0));
+            ui.label(egui::RichText::new("Done").strong().size(theme::subheading_size()));
             ui.add_space(4.0);
             if let Some(t) = &w.done {
                 theme::paragraph(ui, t.clone());

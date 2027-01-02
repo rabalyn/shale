@@ -41,7 +41,7 @@ fn read_doc(v: &Vault, text: &str, view: Arc<View>) -> Vec<(String, Rect)> {
         *painted = shapes_text(&out.shapes);
         crate::media::look::Looks::of(&ctx).busy()
     };
-    crate::ui_test_support::settle_within(std::time::Duration::from_secs(30), || if frame(&mut painted) { vec!["the media look-ups"] } else { vec![] });
+    crate::ui_test_support::settle_within(test_dir::HANG_GUARD, || if frame(&mut painted) { vec!["the media look-ups"] } else { vec![] });
     frame(&mut painted);
     painted
 }

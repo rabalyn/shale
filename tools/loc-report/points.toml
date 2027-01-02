@@ -1,0 +1,81 @@
+# Commits that are points of the chart like tags (DEV-244), oldest first. A listed commit never changes, so it is counted once.
+
+[[commit]]
+date = "2026-12-08"
+id = "204a4ba65b5b8d311bdfd696f94369f981befcf6"
+
+[[commit]]
+date = "2026-12-09"
+id = "2709479e0ded0d87b1be7656ff0197e1a0d51e48"
+
+[[commit]]
+date = "2026-12-10"
+id = "b7e3c64100a21d32c52627efc146d78e4368cfe8"
+
+[[commit]]
+date = "2026-12-11"
+id = "9c178f22a55d1cc6723c5168e3b8ff0b10a81bc6"
+
+[[commit]]
+date = "2026-12-12"
+id = "720c8586df02794f1a323d868f36c883dfcb289a"
+
+[[commit]]
+date = "2026-12-13"
+id = "7e39327df969d4a76df157ed200f532ea5a187d1"
+
+[[commit]]
+date = "2026-12-14"
+id = "c1318c9e1597076c1c7e909fde97f4433251da1e"
+
+[[commit]]
+date = "2026-12-15"
+id = "2f194fbf37b0213ef180dcf85fb96c6d531bd3b6"
+
+[[commit]]
+date = "2026-12-17"
+id = "8eff514aeba442f3769e81d5bbb173d3798ee47c"
+
+[[commit]]
+date = "2026-12-18"
+id = "63fcbc47837207334c20dfb8b8cf4eef4f7b1e06"
+
+[[commit]]
+date = "2026-12-19"
+id = "76e85b72fe09ebb39dbe260a8aa7e5ade05b7962"
+
+[[commit]]
+date = "2026-12-21"
+id = "0bb68355876d74cafcddc1dd44e925c6ba9679fc"
+
+[[commit]]
+date = "2026-12-22"
+id = "b35467c65e348134ee1e9f52d82280704e803295"
+
+[[commit]]
+date = "2026-12-23"
+id = "2aa6520278941d218b7d41ed03ddb865bc405f2b"
+
+[[commit]]
+date = "2026-12-24"
+id = "dc77402a63b6decb81dd1a4eb7dd44ad8007e97c"
+
+[[commit]]
+date = "2026-12-25"
+id = "6fa544a0030c51004a2d30834c5090c4b7105c48"
+
+[[commit]]
+date = "2026-12-27"
+id = "bfe0a881bd63fc3c112ccf110b54abe70e8fdf01"
+
+[[commit]]
+date = "2026-12-28"
+id = "746abcbf870cd3f6ef35f5de565d6814207ee633"
+
+[[commit]]
+date = "2026-12-29"
+id = "d0bc0393511a374900c7dea360b9f76fc30a4396"
+
+[[commit]]
+date = "2026-12-30"
+id = "b1161417aaf7eaf88848a0ada9eaaf245e0a8ff9"

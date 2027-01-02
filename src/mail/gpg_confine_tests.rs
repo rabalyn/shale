@@ -424,7 +424,7 @@ fn processes_of(home: &Path) -> Vec<String> {
 }
 
 fn assert_no_daemon_is_left(home: &Path, sockets: &[PathBuf]) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     loop {
         let left: Vec<_> = processes_of(home);
         let files: Vec<_> = sockets.iter().filter(|s| s.exists()).collect();

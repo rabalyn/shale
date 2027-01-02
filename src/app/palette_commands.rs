@@ -27,6 +27,14 @@ fn commands() -> Vec<Command> {
         command("graph.new", &crate::i18n::tr("graph-view-new"), "Graph", When::Always),
         command("group.insert", &crate::i18n::tr("palette-insert-group"), "Editor", When::EditorFocused),
         command("note.insert_menu", &crate::i18n::tr("palette-insert-menu"), "Editor", When::EditorFocused),
+        command("note.link_menu", &crate::i18n::tr("palette-link-menu"), "Editor", When::EditorFocused),
+        command("note.thesis_insert", &crate::i18n::tr("palette-thesis-insert"), "Editor", When::EditorFocused),
+        command("note.thesis_part", &crate::i18n::tr("palette-thesis-part"), "Editor", When::EditorFocused),
+        command("note.thesis_captions", &crate::i18n::tr("palette-thesis-captions"), "Editor", When::EditorFocused),
+        command("note.cite", &crate::i18n::tr("palette-cite"), "Editor", When::EditorFocused),
+        command("note.reference", &crate::i18n::tr("palette-reference"), "Editor", When::EditorFocused),
+        command("note.label", &crate::i18n::tr("palette-label"), "Editor", When::EditorFocused),
+        command("note.formula", &crate::i18n::tr("palette-formula"), "Editor", When::EditorFocused),
         command("note.fold_all", "Fold every block of the note", "Editor", When::EditorFocused),
         command("note.unfold_all", "Unfold every block of the note", "Editor", When::EditorFocused),
         command("note.bold", "Bold the selection", "Editor", When::SelectionInEditor),
@@ -44,6 +52,7 @@ impl ShaleApp {
         self.register_palette_handler(SOURCE, Arc::new(|app, flow| app.run_shale_command(flow)));
         self.register_forge_palette();
         self.register_link_palette();
+        self.register_shared_lists_palette();
     }
 
     pub(super) fn run_shale_command(&mut self, flow: &Flow) {
@@ -55,6 +64,11 @@ impl ShaleApp {
                 }
             }
             "group.insert" => self.palette_insert_group(flow),
+            // chosen by name they act with the thesis bar hidden too (KEY-090)
+            "note.cite" => self.thesis_chosen(crate::keys::Action::NoteCite),
+            "note.reference" => self.thesis_chosen(crate::keys::Action::NoteReference),
+            "note.label" => self.thesis_chosen(crate::keys::Action::NoteLabel),
+            "note.formula" => self.thesis_chosen(crate::keys::Action::NoteFormula),
             "note.turn_into_note" => self.split_chosen(),
             "note.change_type" => self.type_chosen(),
             "folder.new" => self.palette_new_folder(flow),
@@ -177,14 +191,16 @@ mod tests {
     #[test]
     fn edit_484_every_command_of_the_palette_that_inserts_into_a_note_is_in_the_insert_list() {
         // each command of the app's own for the editor is said here to insert or not: a new one has to be put in one of the two
-        let inserts_into_a_note = [("shale:group.insert", What::Group)];
+        let inserts_into_a_note = [("shale:group.insert", What::Group), ("shale:note.formula", What::Formula)];
         let no_insert = ["shale:note.fold_all", "shale:note.unfold_all", "shale:note.bold", "shale:note.italic", "shale:note.insert_menu"];
+        // lists, and what the Insert menu has for a thesis note only
+        let thesis = ["shale:note.link_menu", "shale:note.thesis_insert", "shale:note.thesis_part", "shale:note.thesis_captions", "shale:note.cite", "shale:note.reference", "shale:note.label"];
         let list = inserts();
         for (id, what) in &inserts_into_a_note {
             assert!(list.iter().any(|i| i.what == *what), "{id} is in no insert menu");
         }
         for c in super::commands().iter().filter(|c| c.group == "Editor") {
-            assert!(inserts_into_a_note.iter().any(|(id, _)| *id == c.id) || no_insert.contains(&c.id.as_str()), "{}: does it insert into a note?", c.id);
+            assert!(inserts_into_a_note.iter().any(|(id, _)| *id == c.id) || no_insert.contains(&c.id.as_str()) || thesis.contains(&c.id.as_str()), "{}: does it insert into a note?", c.id);
         }
     }
 }

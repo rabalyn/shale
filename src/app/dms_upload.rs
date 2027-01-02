@@ -2,6 +2,7 @@
 //! the duplicate), the background job and what happens when it has ended (the record, the Paperless link next to the local one).
 
 use super::{Action, Modal, ShaleApp, View};
+use crate::clickable::ComboBoxPointer;
 use crate::dms::seam::{UploadMeta, Uploaded};
 use crate::dms::upload_ui::{self, Ask, Form, Request, Running, Stage};
 use crate::dms::{consent, origin, pick};
@@ -337,7 +338,7 @@ fn details_form(ui: &mut Ui, f: &mut Form) {
 fn name_box(ui: &mut Ui, id: &str, current: &mut Option<u64>, names: &BTreeMap<u64, String>) {
     const DEFAULT: &str = "(the server's default)";
     let shown = current.and_then(|c| names.get(&c).cloned()).unwrap_or_else(|| DEFAULT.to_string());
-    egui::ComboBox::from_id_salt(id).width(320.0).selected_text(shown).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).width(320.0).selected_text(shown).show_pointer(ui, |ui| {
         ui.selectable_value(current, None, DEFAULT);
         for (id, name) in names {
             ui.selectable_value(current, Some(*id), name);

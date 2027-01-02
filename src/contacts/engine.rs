@@ -18,6 +18,7 @@ use crate::import::people::{clean_name, emails_in};
 use crate::markdown;
 use crate::properties::{self, Value};
 use crate::property_doc::{Holds, Property};
+use crate::vault::FailedTexts;
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -30,12 +31,16 @@ const READ_BYTES: u64 = 256 * 1024;
 /// How deep below a folder of an address book its notes are read.
 const MAX_DEPTH: usize = 8;
 
-/// The notes below a folder, in name order; a link to a folder is not followed, so the walk stays inside the folder.
+/// The notes below a folder, in name order; a link to a folder is not followed, so the walk stays inside the folder. The hidden files of an
+/// interrupted save (`shale_fsio::is_save_leftover`) are no notes: they would count a person twice (DATA-022).
 fn notes_below(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
+        if p.file_name().is_some_and(|n| shale_fsio::is_save_leftover(&n.to_string_lossy())) {
+            continue;
+        }
         let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
         if meta.is_dir() {
             if depth < MAX_DEPTH {
@@ -340,12 +345,15 @@ enum Settled {
     Same,
     /// every try found the note saved by another program again (the note is as that program left it)
     Overtaken,
+    /// Shale's reading failed on the text of the note, so it is not written (DATA-034): the words of the refusal
+    Refused(String),
 }
 
 /// Match the contact note `note` and write it only if it still holds the bytes that were read (`vault::replace_file_bytes`, #1432). When another program
 /// saved it in between, its text stays, the note is read again and the matching is made from the **new** text (a name that changed counts as one more of
-/// that name in `same`), at most `NOTE_TRIES` times in all. A note that was deleted meanwhile is skipped, not made again.
-fn settle_note(tree: &TreeGuard, root: &Path, own: &Own, note: Read, same: &mut HashMap<String, usize>) -> Result<Settled, String> {
+/// that name in `same`), at most `NOTE_TRIES` times in all. A note that was deleted meanwhile is skipped, not made again. A note that would be changed
+/// and holds a text Shale's reading failed on (`failed`, asked for every text that was read) is not written (DATA-034).
+fn settle_note(tree: &TreeGuard, root: &Path, own: &Own, note: Read, same: &mut HashMap<String, usize>, failed: &FailedTexts) -> Result<Settled, String> {
     let Read { path, mut bytes, mut text, mut form } = note;
     let rel = path.strip_prefix(root).map_err(|_| format!("{} is not in the vault", path.display()))?;
     for _ in 0..crate::vault::NOTE_TRIES {
@@ -353,6 +361,10 @@ fn settle_note(tree: &TreeGuard, root: &Path, own: &Own, note: Read, same: &mut 
         let new = apply(&text, &own.find(&w, same.get(&name_key(&w.name)).copied().unwrap_or(0)));
         if new == text {
             return Ok(Settled::Same);
+        }
+        // (the text as `decode_note` made it, without a byte order mark: what the vault stamps)
+        if let Err(why) = failed.refuse(&crate::vault::rel_to_string(rel), &text) {
+            return Ok(Settled::Refused(why));
         }
         let out = crate::vault::encode_note(&new, form).map_err(|e| format!("could not write {}: {e}", path.display()))?;
         match crate::vault::replace_file_bytes(tree, root, rel, &bytes, &out) {
@@ -375,13 +387,14 @@ fn settle_note(tree: &TreeGuard, root: &Path, own: &Own, note: Read, same: &mut 
 /// Match the contact notes `contacts` (the files of the contacts book, below the vault `root`) with the own address book `own`, and write the result
 /// into them (ZAM-065). Only the Zammad notes are written, and only when their keys of the matching change; the own notes are not touched. Every note is
 /// replaced only if it still holds the bytes that were read (#1432: the run reads all notes first, so another program may save one before its turn): see
-/// [`settle_note`]. A note that is gone is skipped. A note that stays overtaken after the tries does not stop the others; the run then ends with an error that names it. Returns how many
+/// [`settle_note`]. A note that is gone is skipped. A note that stays overtaken after the tries, or one whose text is among the `failed` texts
+/// (DATA-034), does not stop the others; the run then ends with an error that names it, together with how many notes were changed. Returns how many
 /// notes were changed.
-pub(crate) fn run(tree: &crate::git::TreeGuard, root: &Path, own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, String> {
+pub(crate) fn run(tree: &crate::git::TreeGuard, root: &Path, own: &Own, contacts: &[std::path::PathBuf], failed: &FailedTexts) -> Result<u32, (u32, String)> {
     let mut read: Vec<Read> = Vec::new();
     for p in contacts {
         // (a note that was deleted after it was listed is skipped, like one that is deleted later: `settle_note`)
-        if let Some((bytes, text, form)) = read_note(p)? {
+        if let Some((bytes, text, form)) = read_note(p).map_err(|why| (0, why))? {
             read.push(Read { path: p, bytes, text, form });
         }
     }
@@ -389,19 +402,23 @@ pub(crate) fn run(tree: &crate::git::TreeGuard, root: &Path, own: &Own, contacts
     for n in &read {
         *same.entry(name_key(&Wanted::from_text(&n.text).name)).or_default() += 1;
     }
-    let (mut changed, mut overtaken) = (0, Vec::new());
+    let (mut changed, mut refused, mut overtaken) = (0, Vec::new(), Vec::new());
     for n in read {
         let path = n.path;
-        match settle_note(tree, root, own, n, &mut same)? {
+        match settle_note(tree, root, own, n, &mut same, failed).map_err(|why| (changed, why))? {
             Settled::Changed => changed += 1,
             Settled::Same => {}
             Settled::Overtaken => overtaken.push(path.display().to_string()),
+            Settled::Refused(why) => refused.push(why),
         }
     }
-    if overtaken.is_empty() {
+    if !overtaken.is_empty() {
+        refused.push(format!("could not write {}: another program kept saving it, so it was left as that program saved it", overtaken.join(", ")));
+    }
+    if refused.is_empty() {
         return Ok(changed);
     }
-    Err(format!("could not write {}: another program kept saving it, so it was left as that program saved it ({changed} other note(s) were changed)", overtaken.join(", ")))
+    Err((changed, format!("{} ({changed} other note(s) were changed)", refused.join("; "))))
 }
 
 /// The properties of a note read here (EDIT-485).

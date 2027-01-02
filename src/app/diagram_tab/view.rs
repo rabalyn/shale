@@ -9,7 +9,7 @@ use crate::diagram_canvas::canvas_background;
 use crate::extension::diagram::Unavailable;
 use crate::i18n::{tr, tr_args};
 use crate::theme;
-use eframe::egui::{self, CornerRadius, Key, Response, RichText, Sense, Ui};
+use eframe::egui::{self, CornerRadius, Key, Modifiers, Response, RichText, Sense, Ui, Vec2};
 use shale_source_protocol::Picture;
 use std::collections::HashSet;
 
@@ -47,6 +47,9 @@ fn tool(ui: &mut Ui, text: impl Into<String>, tip: &str) -> Response {
     button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     button.on_hover_text(tip)
 }
+
+/// how far one Shift+arrow moves the view, in screen points
+const PAN_STEP: f32 = 40.0;
 
 impl DiagramTab {
     /// One frame of the tab: what it asks the window to do comes back.
@@ -328,7 +331,7 @@ impl DiagramTab {
                     ui.label(tip.chars().take(MAX_HOVER_CHARS).collect::<String>());
                 }
                 if let Some(link) = &link {
-                    ui.label(RichText::new(link.chars().take(MAX_HOVER_CHARS).collect::<String>()).small().color(pal.link));
+                    ui.label(RichText::new(link.chars().take(MAX_HOVER_CHARS).collect::<String>()).color(pal.link));
                 }
             });
         }
@@ -337,8 +340,17 @@ impl DiagramTab {
         }
     }
 
-    /// Plus, minus, 0 (100 %), Page up and Page down (the page before and after).
+    /// Plus, minus, 0 (100 %), Page up and Page down (the page before and after), Shift+arrows (pan).
     fn keys(&mut self, ui: &Ui) {
+        let by = ui.input_mut(|i| {
+            [(Key::ArrowLeft, Vec2::new(1.0, 0.0)), (Key::ArrowRight, Vec2::new(-1.0, 0.0)), (Key::ArrowUp, Vec2::new(0.0, 1.0)), (Key::ArrowDown, Vec2::new(0.0, -1.0))]
+                .into_iter()
+                .filter(|(key, _)| i.consume_key(Modifiers::SHIFT, *key))
+                .fold(Vec2::ZERO, |sum, (_, d)| sum + d * PAN_STEP)
+        });
+        if by != Vec2::ZERO {
+            self.camera.pan(by);
+        }
         let (plus, minus, zero, up, down) = ui.input(|i| {
             if i.modifiers.command || i.modifiers.alt {
                 return (false, false, false, false, false);

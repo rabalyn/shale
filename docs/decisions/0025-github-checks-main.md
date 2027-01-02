@@ -5,7 +5,7 @@
 - **Specs**: FORGE-003, FORGE-014, FORGE-020, BUILD-005, BUILD-012, BUILD-016, BUILD-017, BUILD-039, BUILD-081 to BUILD-083
 - **Issue**: #452, #453
 - **Amends**: [ADR-0017](0017-github-issues-forgejo-ci.md) §4 ("GitHub builds only releases")
-- **Amended by**: #1102 (BUILD-058, FORGE-036): see "Code scanning" at the end; #1597: see "Faster, split test runs" at the end
+- **Amended by**: [ADR-0095](0095-release-linux-x86-64-only.md) (macOS and Windows block no release for now); #1102 (BUILD-058, FORGE-036): see "Code scanning" at the end; #1597: see "Faster, split test runs" at the end
 
 ## Context
 

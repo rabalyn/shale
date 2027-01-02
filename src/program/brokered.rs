@@ -78,11 +78,11 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// The folders the endpoint's folder may go in, shortest-lived first: the user's runtime folder, the temp folder (on macOS
+/// The folders the endpoint's folder (and that of git's askpass channel) may go in, shortest-lived first: the user's runtime folder, the temp folder (on macOS
 /// `/var/folders/…/T/`, often too long for a socket path), and `/tmp`, which is short on every Unix (#1248). Each gets a
 /// folder of the user's own (`shale-broker-<uid>`, mode 0700, never adopted from someone else).
 #[cfg(unix)]
-fn bases() -> Vec<PathBuf> {
+pub fn bases() -> Vec<PathBuf> {
     let mut bases: Vec<PathBuf> = crate::userdirs::runtime_dir().into_iter().collect();
     bases.push(crate::userdirs::temp_dir());
     bases.push(PathBuf::from("/tmp"));
@@ -93,7 +93,7 @@ fn bases() -> Vec<PathBuf> {
 /// the device path of it (ADR-0065 amendment "Windows proven"). The process's own `%TEMP%` comes last, as `/tmp` does on Unix: it is
 /// the same folder outside the tests, whose home folder of their own is often too long for a socket path.
 #[cfg(windows)]
-fn bases() -> Vec<PathBuf> {
+pub fn bases() -> Vec<PathBuf> {
     let mut bases = vec![crate::userdirs::temp_dir()];
     let own = std::env::temp_dir();
     if !bases.contains(&own) {

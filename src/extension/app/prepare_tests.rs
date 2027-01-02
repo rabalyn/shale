@@ -219,6 +219,9 @@ fn ext_489_a_removal_holds_after_a_quit_while_preparing() {
     before_start(&data, ADD_ON, None).unwrap();
     assert_eq!(documents_of(&data, "r1"), 0);
     assert!(!DeviceStore::new(&data, ADD_ON, &[]).has_notes());
+    // the held thread is let go and waited for: it writes into the data folder, which is removed after this
+    h.go.send(()).unwrap();
+    crate::ui_test_support::poll_until("the held thread is over", || h.woken.load(SeqCst) > 0);
 }
 
 // spec: EXT-489, EXT-412, EXT-283

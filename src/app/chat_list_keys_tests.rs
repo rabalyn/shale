@@ -22,7 +22,8 @@ impl W {
         app.show_chat_demo("chat");
         let chat = app.tabbar.tabs[app.tabbar.active].view.chat_ref().expect("a room is shown").clone();
         let mut w = W { app, hl: Headless::new(), chat, _d: d };
-        for _ in 0..1000 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             w.hl.frames(&mut w.app, 1);
             // (the box of a room that has not arrived yet is drawn off, without a Send button)
             if w.hl.text.iter().any(|(t, _)| t.ends_with("Send")) {
@@ -112,4 +113,46 @@ fn key_089_ctrl_k_keeps_its_link_with_a_link_list_without_rows() {
 #[test]
 fn key_089_ctrl_k_keeps_its_link_in_the_chat_box_without_a_list() {
     links_then("chat-keys-plain", "hello", emoji);
+}
+
+// spec: UX-003, CHAT-461
+#[test]
+fn ux_002_the_menu_of_a_room_is_opened_and_used_by_keyboard() {
+    let (mut app, _d) = test_app("chat-menu-key");
+    app.show_chat_demo("chat");
+    let mut hl = Headless::new();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
+        hl.frames(&mut app, 1);
+        if hl.text.iter().any(|(t, _)| t.ends_with("Send")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let entry = "Search this room's history";
+    assert!(!app.chat.archive.search_open);
+    assert!(hl.menu_by_tab(&mut app, entry), "a room reached with Tab has its menu");
+    hl.choose_entry(&mut app, entry);
+    assert!(app.chat.archive.search_open, "the search of the room is open");
+}
+
+// spec: UX-003, CHAT-535
+#[test]
+fn ux_002_a_message_is_answered_from_its_menu_by_keyboard() {
+    let (mut app, _d) = test_app("chat-message-menu");
+    app.show_chat_demo("chat");
+    let chat = app.tabbar.tabs[app.tabbar.active].view.chat_ref().expect("a room is shown").clone();
+    let mut hl = Headless::new();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
+        hl.frames(&mut app, 1);
+        if hl.text.iter().any(|(t, _)| t.ends_with("Send")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(app.chat.composer.replying(&chat).is_none());
+    assert!(hl.menu_by_tab(&mut app, "Reply"), "a message reached with Tab has its menu");
+    hl.choose_entry(&mut app, "Reply");
+    assert!(app.chat.composer.replying(&chat).is_some(), "the box answers the message");
 }

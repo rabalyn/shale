@@ -25,7 +25,7 @@ The page also says how to get the extension. What the extension takes (the artic
 The toolbar popup and the context menu have the same four entries:
 
 - **Save page to vault** and **Save selection to vault**: the note is written at once, or shows the Import dialog, as you chose for the vault (see below).
-- **Save page to Shale with Import dialog** and **Save selection to Shale with Import dialog**: always opens the Import dialog (see [[Import]]), where you change the folder, the tags and the file name by hand. Cancelling it discards that clip.
+- **Save page to Shale with Import dialog** and **Save selection to Shale with Import dialog**: always opens the Import dialog (see [[Import]]), where you change the folder, the tags and the file name by hand. Cancelling it discards that clip. A page whose note could not be written is kept, and the dialog asks for it again.
 
 The popup shows where a save goes ("Saves to Notes, folder Clips") and what **Save to vault** will do. The first clip that arrives for a vault asks once whether to show the Import dialog for it; each vault keeps its own answer (**Settings → Web clipper → Show the Import dialog**).
 

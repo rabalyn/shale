@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 /// A hang guard, never a budget: nothing in these tests takes anywhere near it.
-const HANG: Duration = Duration::from_secs(60);
+const HANG: Duration = test_dir::HANG_GUARD;
 
 fn loopback() -> Resolver {
     Arc::new(|_, _| vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
@@ -103,7 +103,8 @@ fn open(path: &Path, host: &str, port: u16) -> (UnixStream, u8) {
 /// The log's lines, once there are `n` of them (a line is written when a connection has ended).
 fn lines(n: usize) -> Vec<Entry> {
     let mut got = connlog::read();
-    for _ in 0..6000 {
+    let end = std::time::Instant::now() + HANG;
+    while std::time::Instant::now() < end {
         if got.len() >= n {
             break;
         }
@@ -116,7 +117,8 @@ fn lines(n: usize) -> Vec<Entry> {
 
 /// `open` for a peer line that the broker may not have read yet: tries again until the connection is let in.
 fn open_when_ready(path: &Path, host: &str, port: u16) -> (UnixStream, u8) {
-    for _ in 0..6000 {
+    let end = std::time::Instant::now() + HANG;
+    while std::time::Instant::now() < end {
         let mut s = UnixStream::connect(path).unwrap();
         s.set_read_timeout(Some(HANG)).unwrap();
         let mut chosen = [0u8; 2];

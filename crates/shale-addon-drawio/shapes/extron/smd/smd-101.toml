@@ -1,0 +1,60 @@
+format = 1
+name = "SMD 101"
+title = "H.264 streaming media decoder"
+description = "Decodes a network stream to HDMI and audio."
+role = "decoder"
+keywords = ["streaming", "h.264"]
+source = "SMD 202 / SMD 101 brochure rev. B1 (article number, rear view)"
+body = "box"
+
+[[variants]]
+article = "60-1305-01"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "ir-in"
+kind = "ir"
+dir = "in"
+side = "bottom"
+label = "IR in"
+
+[[ports]]
+id = "rs232"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

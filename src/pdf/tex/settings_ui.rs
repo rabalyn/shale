@@ -443,7 +443,7 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &mut TexConfig) -> bool {
         }
         if let Some(d) = &n.details {
             egui::CollapsingHeader::new("The end of the log").id_salt("tex-log").show_pointer(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(d).monospace().size(11.0)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(d).monospace()).wrap());
             });
         }
     }

@@ -434,7 +434,7 @@ fn transfer_args(max_time: &str, max_bytes: u64, method: &str, url: &str, endpoi
     // curl never follows a redirect itself (SEC-051): the caller reads the answer, checks the next address and asks again
     let mut args: Vec<std::ffi::OsString> =
         ["-g", "--max-redirs", "0", "--proto", protos, "--proto-redir", protos, "--connect-timeout", &connect, "--max-time", max_time, "--max-filesize", &max_bytes.to_string()].into_iter().map(Into::into).collect();
-    args.extend(crate::sandbox::curl::proxy_args(endpoint).map(Into::into));
+    args.extend(crate::sandbox::curl::proxy_args(endpoint).into_iter().map(Into::into));
     tls.args(&mut args)?;
     // tests only: trust the test environment's certificate authority
     for ca in test_ca() {
@@ -1112,7 +1112,7 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         18 => "the answer was cut short — the server stopped sending before it was complete".into(),
         28 => "the server took too long to answer".into(),
         35 => "the secure connection could not be set up — the server closed it, or does not speak TLS at this address; trying again may help (curl error 35)".into(),
-        60 => "the secure connection failed — the server's certificate is not trusted or does not match the address (curl error 60)".into(),
+        60 => "the secure connection failed — the server's certificate is not trusted, was withdrawn or does not match the address (curl error 60)".into(),
         77 => "the secure connection failed — curl could not read the file with the trusted certificates (curl error 77)".into(),
         47 => "the server sent the request on too many times (a redirect loop) — check the address".into(),
         52 => LOST_52.into(),
@@ -1592,7 +1592,22 @@ pub(crate) mod tests {
         let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
         // any answer counts as reached; a name that is not found (curl 6), no connection (7) or a timeout (28) is the failure
         let got = request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
-        assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
+        assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}\n{}", got.err(), verbose_run("https://api.github.com/"));
+    }
+
+    /// What curl itself says (`-v`) of a request without a login that goes the way of [`curl_command`]: confined, through the broker. For the
+    /// message of a failed test, where the sentence for the person is not enough.
+    fn verbose_run(url: &str) -> String {
+        let tls = Tls::default();
+        let mut curl = match curl_command("60", 1 << 20, "GET", url, crate::sandbox::Target::Public, FileIo::No, &tls) {
+            Ok(curl) => curl,
+            Err(e) => return format!("curl was not started: {e}"),
+        };
+        curl.arg("-v").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        match crate::program::spawn(&mut curl).and_then(std::process::Child::wait_with_output) {
+            Ok(out) => format!("{:?}, {}:\n{}", curl.get_program(), out.status, String::from_utf8_lossy(&out.stderr)),
+            Err(e) => format!("curl was not started: {e}"),
+        }
     }
 
     // spec: SEC-007, SEC-016

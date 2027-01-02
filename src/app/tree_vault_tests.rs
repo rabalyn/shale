@@ -24,7 +24,7 @@ fn sync_145_a_vault_that_is_switched_to_has_its_own_lock_and_the_same_vault_agai
     assert!(app.sync.tree.try_hold().is_none(), "the job of a holds the lock of a");
     drop(held);
     assert!(app.sync.tree.try_hold().is_some());
-    assert_eq!(app.sync.tree.waits(), 0, "the window waited for nobody");
+    assert_eq!(app.sync.tree.waits_here(), 0, "the window waited for nobody");
     // leaving a vault with nothing unsaved asks the lock of the vault that is left for nothing, whoever holds it (the clone is its lock)
-    assert_eq!(job_of_a.waits(), 0, "the leave did not wait for the lock of the vault that was left");
+    assert_eq!(job_of_a.waits_here(), 0, "the leave did not wait for the lock of the vault that was left");
 }

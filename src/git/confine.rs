@@ -161,6 +161,26 @@ fn lookup_plan(git: &Git, dir: &Path, args: &[&OsStr], process_env: impl Fn(&str
     Plan { policy, server }
 }
 
+/// The folders of a transfer (SEC-121).
+pub(super) struct Place<'a> {
+    /// the vault: a remote in a folder may not be inside it
+    pub vault: &'a Path,
+    /// Shale's repository of this run
+    pub repo: &'a Path,
+    pub temp: &'a Path,
+    /// the object folder of the vault's repository
+    pub objects: &'a Path,
+}
+
+/// The plan of the git of a transfer to `address` (SEC-121). `git` has the environment of the run, `tls` are the certificate files it names,
+/// `askpass` is the socket where it may ask for a login.
+pub(super) fn transfer_plan(git: &Git, place: &Place, address: &str, tls: &[PathBuf], askpass: Option<PathBuf>) -> Plan {
+    let vault = [place.vault.to_path_buf()];
+    let lookup = |name: &str| git.env_value(name);
+    let run = GitRun { program: &git.program, dir: place.repo, git_dirs: &vault, temp: place.temp, env: &lookup };
+    Plan { policy: rules::transfer(&run, &Remote::of_url(address, place.vault), place.objects, tls, askpass), server: rules::Server::of_url(address, place.vault) }
+}
+
 #[cfg(test)]
 #[path = "confine_tests.rs"]
 mod tests;

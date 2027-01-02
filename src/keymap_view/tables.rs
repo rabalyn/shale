@@ -9,8 +9,10 @@
 // Generated once from the research page of the keyboard (rabalyn/shale#710); edit by hand from now on.
 
 use super::model::{Category, Where};
+use crate::draw_editor::commands::Command;
 
 /// A key that is fixed in the program and cannot be given to an action.
+#[derive(Clone, Copy)]
 pub struct Builtin {
     pub keys: &'static str,
     /// On which systems it works: `l` Linux, `w` Windows, `m` macOS.
@@ -45,6 +47,11 @@ pub struct Reserved {
 pub const SHORT: &[(&str, &str)] = &[
     ("global.focus_sidebar", "Focus ← left"),
     ("global.focus_editor", "Focus right →"),
+    ("global.focus_right_sidebar", "Into the right sidebar"),
+    ("global.text_cursor", "Text cursor"),
+    ("note.follow_link", "Follow link"),
+    ("global.picture_wider", "Picture wider"),
+    ("global.picture_narrower", "Picture narrower"),
     ("global.show_files", "File list"),
     ("global.search", "Search all"),
     ("global.mail_view", "Mail view"),
@@ -53,17 +60,33 @@ pub const SHORT: &[(&str, &str)] = &[
     ("global.reopen_tab", "Reopen tab"),
     ("global.new_note", "New note"),
     ("global.new_diagram", "New diagram"),
+    ("global.shape_panel", "Shapes panel"),
+    ("global.shape_notices", "About these shapes"),
+    ("global.shape_picker", "Shapes picker"),
+    ("global.update_shapes", "Update shapes"),
+    ("global.cable_colours", "Coloured cables"),
+    ("global.cable_colours_off", "Cable colours: off"),
+    ("global.cable_colours_own", "Cable colours: own"),
+    ("global.cable_colours_kind", "Cable colours: by kind"),
+    ("global.straighten_connection", "Straighten connection"),
+    ("global.connect_drawing", "Connect"),
+    ("global.remove_bends", "Remove bends"),
+    ("global.signal_tints", "Signal way tints"),
     ("global.toggle_reading", "Edit / reading"),
     ("global.close_tab", "Close tab"),
     ("global.save", "Save"),
     ("global.settings", "Settings"),
     ("global.data_usage", "Data usage"),
+    ("global.interface_larger", "Interface larger"),
+    ("global.interface_smaller", "Interface smaller"),
+    ("global.interface_reset", "Interface 100 %"),
     ("global.differing_private_notes", "Differing private"),
     ("global.keymap", "Keymap"),
     ("global.notify_open_newest", "Newest notification"),
     ("global.notify_next", "Next notification"),
     ("global.notify_dismiss_all", "Dismiss notifications"),
     ("global.notify_dnd", "Do not disturb"),
+    ("global.notify_list", "Notification list"),
     ("capture.open", "Capture"),
     ("board.card_next_lane", "Card to next lane"),
     ("board.card_prev_lane", "Card to prev lane"),
@@ -242,9 +265,6 @@ pub const BUILTIN: &[Builtin] = &[
         cat: Category::App,
         note: "egui's built-in quit key: no question asked, and it also works while a dialog is open. It is not in the shortcut settings or the guide.",
     },
-    Builtin { keys: "Ctrl+Equals", systems: "lwm", label: "Zoom in", scope: Where::Global, cat: Category::App, note: "egui's built-in UI zoom." },
-    Builtin { keys: "Ctrl+Plus", systems: "lwm", label: "Zoom in", scope: Where::Global, cat: Category::App, note: "egui's built-in UI zoom." },
-    Builtin { keys: "Ctrl+Minus", systems: "lwm", label: "Zoom out", scope: Where::Global, cat: Category::App, note: "egui's built-in UI zoom." },
     Builtin { keys: "Alt+Up", systems: "lwm", label: "Move line up", scope: Where::Editor, cat: Category::Format, note: "Hard-coded in the editor. On macOS ⌥↑ normally jumps by paragraph." },
     Builtin { keys: "Alt+Down", systems: "lwm", label: "Move line down", scope: Where::Editor, cat: Category::Format, note: "Hard-coded in the editor." },
     Builtin { keys: "Alt+Shift+Up", systems: "lwm", label: "Move lines up", scope: Where::Editor, cat: Category::Format, note: "" },
@@ -310,13 +330,42 @@ pub const BUILTIN: &[Builtin] = &[
     Builtin { keys: "T", systems: "lwm", label: "Text", scope: Where::Drawing, cat: Category::Draw, note: "" },
     Builtin { keys: "0", systems: "lwm", label: "Eraser", scope: Where::Drawing, cat: Category::Draw, note: "" },
     Builtin { keys: "E", systems: "lwm", label: "Eraser", scope: Where::Drawing, cat: Category::Draw, note: "" },
-    Builtin { keys: "Ctrl+G", systems: "lwm", label: "Group", scope: Where::Drawing, cat: Category::Draw, note: "" },
-    Builtin { keys: "Ctrl+Shift+G", systems: "lwm", label: "Ungroup", scope: Where::Drawing, cat: Category::Draw, note: "" },
-    Builtin { keys: "Ctrl+D", systems: "lwm", label: "Duplicate", scope: Where::Drawing, cat: Category::Draw, note: "" },
-    Builtin { keys: "Ctrl+A", systems: "lwm", label: "Shapes: select all", scope: Where::Drawing, cat: Category::Draw, note: "" },
-    Builtin { keys: "Space", systems: "lwm", label: "Hold: pan", scope: Where::Drawing, cat: Category::Draw, note: "" },
-    Builtin { keys: "Delete", systems: "lwm", label: "Delete shape", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Enter", systems: "lwm", label: "New shape, arrow or text (its tool chosen)", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "I", systems: "lwm", label: "Insert a shape (picker)", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Space", systems: "lwm", label: "Hold: pan; press: add or remove the ringed item", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Left", systems: "lwm", label: "Ring, selection or picked point: move", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Right", systems: "lwm", label: "Ring, selection or picked point: move", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Up", systems: "lwm", label: "Ring, selection or picked point: move", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Down", systems: "lwm", label: "Ring, selection or picked point: move", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Shift+Left", systems: "lwm", label: "Move the view; a selection: move by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Shift+Right", systems: "lwm", label: "Move the view; a selection: move by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Shift+Up", systems: "lwm", label: "Move the view; a selection: move by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Shift+Down", systems: "lwm", label: "Move the view; a selection: move by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Left", systems: "lwm", label: "Resize the selection", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Right", systems: "lwm", label: "Resize the selection", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Up", systems: "lwm", label: "Resize the selection", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Down", systems: "lwm", label: "Resize the selection", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Shift+Left", systems: "lwm", label: "Resize the selection by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Shift+Right", systems: "lwm", label: "Resize the selection by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Shift+Up", systems: "lwm", label: "Resize the selection by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Ctrl+Shift+Down", systems: "lwm", label: "Resize the selection by 10", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Tab", systems: "lwm", label: "Ring: next item", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Shift+Tab", systems: "lwm", label: "Ring: item before", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Escape", systems: "lwm", label: "One level back", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Plus", systems: "lwm", label: "Zoom in", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Minus", systems: "lwm", label: "Zoom out", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Menu", systems: "lw", label: "Menu of the canvas", scope: Where::Drawing, cat: Category::Draw, note: "" },
+    Builtin { keys: "Shift+F10", systems: "lwm", label: "Menu of the canvas", scope: Where::Drawing, cat: Category::Draw, note: "" },
 ];
+
+/// The fixed keys: [`BUILTIN`] and the keys of the drawing editor's commands, which it lists itself (DRAW-041).
+pub fn builtins() -> impl Iterator<Item = Builtin> {
+    let drawing = Command::ALL.into_iter().flat_map(|c| {
+        let row = c.row();
+        row.keys.iter().map(move |&keys| Builtin { keys, systems: "lwm", label: row.label, scope: Where::Drawing, cat: Category::Draw, note: "" })
+    });
+    BUILTIN.iter().copied().chain(drawing)
+}
 
 pub const RESERVED_LINUX: &[Reserved] = &[
     Reserved { keys: "Super", label: "Desktop (Meta / Super + any key)", kind: Match::AnyKeyWith },

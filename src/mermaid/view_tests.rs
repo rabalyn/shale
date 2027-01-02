@@ -14,11 +14,11 @@ fn one_rect() -> Response {
 
 /// Ask until the job has answered.
 fn settled(text: &str, colors: &Colors, work: impl Fn() -> Response + Send + Clone + 'static) -> State {
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     loop {
         let w = work.clone();
         match lookup_with(req(text, colors.clone()), move |_| w(), || {}) {
-            State::Pending if start.elapsed() < Duration::from_secs(20) => std::thread::sleep(Duration::from_millis(5)),
+            State::Pending if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
             other => return other,
         }
     }
@@ -70,7 +70,7 @@ fn merm_003_a_diagram_that_failed_keeps_its_reason_and_a_job_that_crashed_is_a_f
 fn merm_004_the_window_is_asked_to_repaint_when_the_answer_is_in() {
     let (tx, rx) = std::sync::mpsc::channel();
     lookup_with(req("flowchart TD\nview-repaint", Colors::light()), |_| one_rect(), move || tx.send(()).unwrap());
-    assert!(rx.recv_timeout(Duration::from_secs(20)).is_ok());
+    assert!(rx.recv_timeout(test_dir::HANG_GUARD).is_ok());
 }
 
 // spec: MERM-007

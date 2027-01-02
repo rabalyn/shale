@@ -22,8 +22,8 @@ async fn client() -> Client {
 /// The number of messages and of their set in the next question.
 fn held(events: &Receiver<Event>) -> (u32, u64) {
     // the wait only guards against a hang
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    for _ in 0..600 {
+    let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < deadline {
         match events.try_recv() {
             Ok(Event::Chat { update, .. }) => {
                 if let ChatUpdate::Held { count, set, .. } = *update {
@@ -33,7 +33,6 @@ fn held(events: &Receiver<Event>) -> (u32, u64) {
             Ok(_) => {}
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
         }
-        assert!(std::time::Instant::now() < deadline);
     }
     panic!("no question about the held messages");
 }

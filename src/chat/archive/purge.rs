@@ -14,6 +14,7 @@
 //! that cannot be read may use it. A note is read as `vault::decode_note` reads it (a single-byte encoding and a byte order mark stay) and changed by the checked writers; one that is left is
 //! never re-encoded or damaged, and nothing is queued for the history for it. Nothing says that a deletion is clean while such an entry is open.
 
+use super::raw_diagram;
 use super::render::{self, anchor};
 use super::{transcript, NoteIo};
 use crate::git::purge::{self, merge_remains, Reason, Redaction, Remain};
@@ -123,7 +124,7 @@ pub fn find_holders(io: &dyn NoteIo, event_id: &str, also: Option<&Path>) -> Hol
     let root = &io.vault().root;
     let key = format!("^{}", anchor(event_id));
     let (mut notes, mut unlisted) = (vec![], vec![]);
-    holding::notes_below_checked(root, Path::new(""), &mut notes, &mut unlisted);
+    holding::notes_of_vault(root, &mut notes, &mut unlisted);
     if let Some(x) = also.filter(|x| !notes.iter().any(|n| n == x)) {
         notes.push(x.to_path_buf());
     }
@@ -159,19 +160,37 @@ pub fn find_holders(io: &dyn NoteIo, event_id: &str, also: Option<&Path>) -> Hol
 
 /// Remove what Shale kept of the text of a deleted message. A step that fails does not stop the others; **what could not be cleaned is named in the lasting report** (CHAT-578) and the
 /// deletion is queued for the history in any case. An error only for what could not be put there either (the report or the queue cannot be written).
-pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body: &str) -> io::Result<()> {
+///
+/// While a drive inside the vault is away (CHAT-586) the notes on it are not known: the file stays, and the deletion stays in the list of the open deletions with the file, so that the
+/// retry ends it when the drive is back. True: it waits there, so the caller leaves the entry.
+pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body: &str) -> io::Result<bool> {
     let root = io.vault().root.clone();
     let mut errors: Vec<String> = vec![];
     let mut left = Left::of(io.vault());
     let mut files: Vec<String> = vec![];
+    let mut kept: Vec<String> = vec![];
     // only the file the archive saved for this message: its own line, never a link the sender's text holds (SEC-033)
     let media = crate::media::MediaFolder::load(&root);
-    for f in render::saved_attachment_line(old_body, &media).iter().filter_map(|l| render::saved_link(l, &media)) {
+    let mut saved: Vec<PathBuf> = render::saved_attachment_line(old_body, &media).iter().filter_map(|l| render::saved_link(l, &media)).collect();
+    // the file that an earlier try left because a drive was away: held to the same shape as a link
+    match io.purge_store().and_then(|dir| purge::open::files_of(&dir, rel, event_id)) {
+        Ok(left) => saved.extend(left.iter().filter_map(|f| render::saved_link(&format!("[[{f}]]"), &media))),
+        Err(e) => errors.push(format!("the list of the open deletions could not be read ({e})")),
+    }
+    for f in saved {
         // `saved_link` checked the shape (plain names, the media folder or a files folder of the chat data, SEC-033); `confined` that no link is followed (SEC-032)
         let Some(abs) = purge::confined(&root, &f) else { continue };
-        match linked_elsewhere(io, &root, &f) {
+        let found = match linked_elsewhere(io, &root, &f) {
+            // a drive that went while the notes were searched holds notes that nobody read (CHAT-586)
+            Link::No if !crate::git::drives::not_seen(&root).is_empty() => Link::Doubt,
+            found => found,
+        };
+        match found {
             Link::Named => {}
-            Link::Doubt => leave(&mut left, &f, Reason::FileKept),
+            Link::Doubt => {
+                leave(&mut left, &f, Reason::FileKept);
+                kept.push(names::key(&f));
+            }
             Link::No => {
                 if remove_file(&abs).is_err() {
                     leave(&mut left, &f, Reason::NotChanged);
@@ -196,12 +215,19 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
     if let Err(e) = opened {
         errors.push(format!("the notes that were left could not be put in the list of the open deletions ({e})"));
     }
+    // (asked after the looks: a drive that went while they ran is one too)
+    let waits = !crate::git::drives::not_seen(&root).is_empty();
+    if waits {
+        if let Err(e) = io.purge_store().and_then(|dir| purge::open::add_with(&dir, rel, event_id, &kept, crate::time::now())) {
+            errors.push(format!("the deletion could not be kept in the list of the open deletions ({e})"));
+        }
+    }
     if let Err(e) = report(io, &left.remains) {
         errors.extend(left.remains.iter().map(Remain::words));
         errors.push(format!("the report of what could not be cleaned could not be kept ({e})"));
     }
     if errors.is_empty() {
-        Ok(())
+        Ok(waits)
     } else {
         Err(io::Error::other(errors.join("; ")))
     }
@@ -247,7 +273,7 @@ fn seen_in(root: &Path, rel: &Path, key: &str) -> Seen {
 pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, also: &mut Vec<String>, left: &mut Left) {
     let key = format!("^{anchor}");
     let (mut notes, mut unlisted) = (vec![], vec![]);
-    holding::notes_below_checked(root, Path::new(""), &mut notes, &mut unlisted);
+    holding::notes_of_vault(root, &mut notes, &mut unlisted);
     for dir in &unlisted {
         leave(left, dir, Reason::FolderUnlisted);
     }
@@ -306,6 +332,11 @@ enum Link {
 /// does. A drawing or a canvas (a board of cards on a canvas) counts when the vault's index of it resolves a link to the file, or its text holds the name. A base and
 /// a text file count when their text holds the name (a text file in a single-byte encoding is read, one that cannot be decoded names the file when its bytes hold the name). **In doubt the file stays and is named** ([`Link::Doubt`]): a note that cannot be read as text or at all and whose bytes do not
 /// hold the name, a drawing, base or text file that cannot be read or is above the limit, a folder that cannot be listed.
+///
+/// A diagram of an add-on's file format counts when its last index has a link to the file or its raw file holds the name, behind entities or percent signs too; one that cannot be read
+/// here (packed) is doubt ([`diagram_names`], #1892).
+///
+/// What is open counts as it stands in the window too, saved or not (#1889, [`NoteIo::open_files`]); an unsaved file that cannot be told is doubt.
 fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
     let plain = crate::vault::rel_to_string(file);
     let encoded = plain.replace(' ', "%20");
@@ -316,7 +347,7 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
     let raw_names = |b: &[u8]| [&plain, &encoded, &name, &name_encoded].iter().any(|n| !n.is_empty() && crate::vault::bytes_may_hold(b, n));
     let v = io.vault();
     let (mut notes, mut unlisted) = (vec![], vec![]);
-    holding::notes_below_checked(root, Path::new(""), &mut notes, &mut unlisted);
+    holding::notes_of_vault(root, &mut notes, &mut unlisted);
     // (the text is the open buffer's, or the file's: the note of the message was changed a moment ago)
     let resolves = |n: &Path, t: &str| {
         crate::markdown::find_links(t).iter().any(|l| {
@@ -355,11 +386,29 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
             },
         }
     }
+    // what is open in the window and may not be saved yet (#1889): a drawing, a text file, a note whose file is gone; what cannot be told is doubt
+    // (the Excalidraw plugin's drawing is a `.md` file, so its file was read above; its window was not)
+    for (f, text) in io.open_files().into_iter().filter(|(f, _)| !notes.contains(f) || io.open_text(f).is_none()) {
+        match text.and_then(|t| names_it(&f, &t)) {
+            Some(true) => return Link::Named,
+            Some(false) => {}
+            None => doubt = true,
+        }
+    }
     use crate::vault::FileKind;
     let (mut others, mut unlisted) = (vec![], vec![]);
-    others_below(root, Path::new(""), &mut others, &mut unlisted);
+    others_below(v, root, Path::new(""), &mut others, &mut unlisted);
     doubt |= !unlisted.is_empty();
-    for f in &others {
+    // (the file itself may be a diagram or a text file: what it holds is no reason to keep it)
+    for f in others.iter().filter(|f| f.as_path() != file) {
+        if v.is_candidate(f) {
+            match diagram_names(v, root, f, file, &names, &raw_names) {
+                raw_diagram::Seen::Named => return Link::Named,
+                raw_diagram::Seen::Unreadable => doubt = true,
+                raw_diagram::Seen::No => {}
+            }
+            continue;
+        }
         let drawing = crate::vault::kind_of(f) == FileKind::Drawing;
         if drawing && v.outgoing(f).iter().any(|(_, _, r)| r.as_deref() == Some(file)) {
             return Link::Named;
@@ -386,8 +435,20 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
     }
 }
 
-/// The drawings, canvases, bases and text files below `dir` (not the hidden ones, no link followed), as paths below `rel`: what can name a file besides a note. A folder that cannot be listed is added to `unlisted`.
-fn others_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, unlisted: &mut Vec<PathBuf>) {
+/// What the diagram `f` of an add-on's file format says about `file` (#1892): a link of its last index, or its name in the raw file. The add-on is not asked, so this holds with an add-on
+/// that is off too; a file that cannot be read here (packed, a picture, above the limit) is doubt.
+fn diagram_names(v: &crate::vault::Vault, root: &Path, f: &Path, file: &Path, names: &dyn Fn(&str) -> bool, raw_names: &dyn Fn(&[u8]) -> bool) -> raw_diagram::Seen {
+    if v.diagram_links_to(f, file) {
+        return raw_diagram::Seen::Named;
+    }
+    // (a link finds a file whatever the case and the Unicode form of its name: a diagram that was never indexed is looked at the same way)
+    let key = file.file_name().map(|n| crate::vault::name_key(&n.to_string_lossy())).unwrap_or_default();
+    let any_form = |t: &str| names(t) || (!key.is_empty() && crate::vault::name_key(t).contains(&key));
+    crate::fsutil::read_small(root.join(f), LIMIT).map_or(raw_diagram::Seen::Unreadable, |bytes| raw_diagram::look(bytes, &any_form, raw_names))
+}
+
+/// The drawings, canvases, bases, text files and diagrams of the add-ons' formats below `dir` (not the hidden ones, no link followed), as paths below `rel`: what can name a file besides a note. A folder that cannot be listed is added to `unlisted`.
+fn others_below(v: &crate::vault::Vault, dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, unlisted: &mut Vec<PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return,
@@ -402,8 +463,8 @@ fn others_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, unlisted: &mut V
         // (the name as the file system has it, not the text that a person reads: a name that is not UTF-8 is a file that exists)
         let child = rel.join(e.file_name());
         if kind.is_dir() {
-            others_below(&e.path(), &child, out, unlisted);
-        } else if matches!(crate::vault::kind_of(&child), crate::vault::FileKind::Drawing | crate::vault::FileKind::Base | crate::vault::FileKind::Text) {
+            others_below(v, &e.path(), &child, out, unlisted);
+        } else if v.is_candidate(&child) || matches!(crate::vault::kind_of(&child), crate::vault::FileKind::Drawing | crate::vault::FileKind::Base | crate::vault::FileKind::Text) {
             out.push(child);
         }
     }

@@ -113,11 +113,12 @@ pub fn find(text: &str) -> Vec<Block> {
 }
 
 /// A new group block (PPL-041, PPL-042): the title with `group_link` and one line per entry of `people` (each a link, as the vault
-/// writes it), without markers and without a closing line break.
-pub fn render(group_link: &str, people: &[String]) -> String {
+/// writes it), without markers and without a closing line break. `boxes`: each line has an open tick box (PPL-080).
+pub fn render(group_link: &str, people: &[String], boxes: bool) -> String {
     let mut out = format!("> {TYPE} {group_link}");
+    let bullet = if boxes { "\n> - [ ] " } else { "\n> - " };
     for p in people {
-        out.push_str("\n> - ");
+        out.push_str(bullet);
         out.push_str(p);
     }
     out

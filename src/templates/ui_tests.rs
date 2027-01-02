@@ -585,6 +585,20 @@ fn tpl_078_each_differing_key_is_one_step_with_the_choices_in_order_and_keep_as_
     assert!(w.host().starts_with(want) && w.host().contains("[[Host]] done"), "{:?}", w.host());
 }
 
+// spec: TPL-114
+#[test]
+fn tpl_114_insert_template_does_not_ask_about_a_list_the_note_holds() {
+    // the break: take `held_lists_are_same` out of `insert_expanded`
+    let host = "---\nstatus: open\ntags: [B, c]\n---\nx\n";
+    let mut w = W::new("merge-held", &[("templates/notes/Merge.md", MERGE), ("Host.md", host)]);
+    w.app.open(Path::new("Host.md"), false);
+    w.settle();
+    w.app.insert_template(Path::new("Host.md"), "Merge");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.painted("status: keep open or use done?") && w.painted_part("key 1 of 1 that differ"), "{:?}", w.hl.text);
+    assert!(w.painted_part("Same: tags"), "{:?}", w.hl.text);
+}
+
 // spec: TPL-078
 #[test]
 fn tpl_078_keep_all_the_rest_and_overwrite_all_the_rest_finish_at_once() {
@@ -987,12 +1001,33 @@ fn ppl_041_the_question_for_people_lists_the_groups_marked_as_groups() {
 
 // spec: PPL-041
 #[test]
+fn ppl_041_the_second_of_two_groups_of_one_name_picked_in_the_question_puts_its_own_people_in() {
+    // the break: in `group_of_entry` compare `group_entry` of the file stem instead of the label
+    let other = "---\ntype: group\nmembers:\n  - \"[[Dana]]\"\n---\n";
+    let mut w = W::new("group-same", &[("templates/notes/Team.md", TEAM_TEMPLATE), (ADA, "a\n"), (BOB, "b\n"), (TEAM_NOTE, TEAM), ("Work/Dana.md", "d\n"), ("Work/Team A.md", other)]);
+    let book = |name: &str, folder: &str| crate::vault_state::AddressBook { name: name.into(), folder: folder.into(), ..Default::default() };
+    w.app.vdata.settings.address_books = vec![book("Home", "Adressbuch"), book("Work", "Work")];
+    w.app.new_from_template(Path::new(""), "Team");
+    w.hl.frames(&mut w.app, 3);
+    assert!(listed(&w).ends_with(&["Team A (Home) (group)".to_string(), "Team A (Work) (group)".to_string()]), "{:?}", listed(&w));
+    w.type_text("(Work)");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::ArrowDown, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let note = w.read("Meetings/Meeting.md");
+    assert!(note.contains("> - [[Dana]]") && !note.contains("Ada Lovelace"), "{note}");
+}
+
+// spec: PPL-041
+#[test]
 fn ppl_041_a_picked_group_asks_for_the_link_or_the_people_and_the_link_answer_is_one_line() {
     let mut w = asking_team("group-link");
     w.type_text("team");
     w.key(Key::Enter, Modifiers::NONE);
     assert!(w.asking(), "it asks on");
-    assert_eq!(listed(&w), ["Insert the link to the group", "Insert all its people"]);
+    assert_eq!(listed(&w), ["Insert the link to the group", "Insert all its people", "Insert all its people with tick boxes"]);
     w.key(Key::Enter, Modifiers::NONE);
     assert_eq!(listed(&w), ["Ada Lovelace", "Bob Stone"], "back to the people, the group is picked once");
     w.key(Key::Enter, Modifiers::NONE);

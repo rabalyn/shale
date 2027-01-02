@@ -35,7 +35,7 @@ impl ShaleApp {
         let Some(format) = offered(&formats, rel, text.as_bytes()) else { return };
         let mut open = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("This file holds a {} diagram.", format.decl.name)).small().color(crate::theme::palette().muted));
+            ui.label(RichText::new(format!("This file holds a {} diagram.", format.decl.name)).color(crate::theme::palette().muted));
             open = crate::clickable::pointer(ui.small_button("Open as diagram")).on_hover_text("Makes a copy of the file that opens as a diagram. This file stays as it is.").clicked();
         });
         if open {

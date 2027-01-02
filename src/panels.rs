@@ -153,7 +153,7 @@ impl ShaleApp {
         ui.add_space(4.0);
         // how fresh the push states are, and the ghost rows that are not drawn (XWIKI-098, XWIKI-099)
         for line in [self.tree.marks.as_of(), self.tree.marks.more_line(), self.tree.marks.unused_line()].into_iter().flatten() {
-            ui.label(muted(line).size(11.5));
+            ui.label(muted(line));
         }
         egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
@@ -243,6 +243,10 @@ impl ShaleApp {
     /// (KEY-078), Space opens or closes a folder, Enter opens, Esc back to the editor.
     fn tree_keys(&mut self, ui: &Ui) {
         let Some(sel) = self.tree.sel.clone() else { return };
+        // an open menu of a row has the keyboard
+        if egui::Popup::is_any_open(ui.ctx()) {
+            return;
+        }
         if ui.ctx().memory(|m| m.focused().is_some()) {
             // something else took the keyboard (a click into the editor, a dialog)
             self.tree.sel = None;
@@ -306,6 +310,11 @@ impl ShaleApp {
         }
     }
 
+    /// Whether the keyboard cursor of the file list is on `rel` and has the keyboard.
+    fn tree_cursor_on(&self, ui: &Ui, rel: &Path) -> bool {
+        self.tree.sel.as_deref() == Some(rel) && ui.memory(|m| m.focused()).is_none()
+    }
+
     /// Outline the row selected by the keyboard (and scroll to it once after it changed).
     fn mark_tree_sel(&mut self, ui: &Ui, rel: &Path, resp: &egui::Response) {
         if self.tree.sel.as_deref() == Some(rel) {
@@ -321,7 +330,7 @@ impl ShaleApp {
     fn tree(&mut self, ui: &mut Ui) {
         let rows = self.tree_rows();
         let current = self.current_path();
-        let pitch = TREE_ROW_H + ui.spacing().item_spacing.y;
+        let pitch = tree_row_h() + ui.spacing().item_spacing.y;
         let top = ui.cursor().min.y;
         let clip = ui.clip_rect();
         let rows_at = |y: f32| ((y - top) / pitch).max(0.0);
@@ -333,7 +342,7 @@ impl ShaleApp {
             let at = self.tree.sel.as_ref().and_then(|s| rows.iter().position(|r| r.rel == *s));
             if let Some(i) = at.filter(|i| !(first..end).contains(i)) {
                 let y = top + i as f32 * pitch;
-                ui.scroll_to_rect(Rect::from_min_size(Pos2::new(clip.min.x, y), Vec2::new(clip.width(), TREE_ROW_H)), Some(egui::Align::Center));
+                ui.scroll_to_rect(Rect::from_min_size(Pos2::new(clip.min.x, y), Vec2::new(clip.width(), tree_row_h())), Some(egui::Align::Center));
                 ui.ctx().request_repaint();
             }
         }
@@ -361,7 +370,7 @@ impl ShaleApp {
             let f = row.rel.clone();
             let open = self.tree.expanded.contains(&f);
             let mark = self.tree.marks.folders.get(&f).copied();
-            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, Tag { mark, ..Tag::default() });
+            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, Tag { rel: &f, badge: "", mark });
             let resp = match self.tree.marks.folder_hint(&f) {
                 Some(hint) => resp.on_hover_text(hint),
                 None => resp,
@@ -379,7 +388,7 @@ impl ShaleApp {
                     self.tree.expanded.insert(f.clone());
                 }
             }
-            resp.context_menu(|ui| {
+            crate::clickable::menu_key::context_menu(&resp, self.tree_cursor_on(ui, &f), |ui| {
                 if ui.button("New note here").clicked() {
                     self.actions.push(Action::NewNote { folder: f.clone() });
                     ui.close();
@@ -426,12 +435,12 @@ impl ShaleApp {
     /// opened, dragged or dropped on, and has no menu that changes anything: Shale never goes
     /// through a link.
     fn tree_link(&mut self, ui: &mut Ui, row: &Row, link: &crate::tree_rows::LinkRow) {
-        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, Tag { badge: &row.badge, mark: None });
+        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, Tag { rel: &row.rel, badge: &row.badge, mark: None });
         self.mark_tree_sel(ui, &row.rel, &resp);
         let note = link.note();
         let resp = resp.on_hover_text(note.clone());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}. {note}", row.name)));
-        resp.context_menu(|ui| {
+        crate::clickable::menu_key::context_menu(&resp, self.tree_cursor_on(ui, &row.rel), |ui| {
             ui.label(note.clone());
             if let Some(t) = &link.target {
                 if ui.button("Copy target").clicked() {
@@ -449,7 +458,7 @@ impl ShaleApp {
     /// has no menu and no drop target, and a click does nothing.
     fn tree_ghost(&mut self, ui: &mut Ui, row: &Row) {
         let text = row.ghost.clone().unwrap_or_default();
-        let resp = tree_row(ui, row.depth, &row.name, Lead::File, false, theme::palette().text, Tag { mark: Some(crate::push_status::Mark::Gone), ..Tag::default() });
+        let resp = tree_row(ui, row.depth, &row.name, Lead::File, false, theme::palette().text, Tag { rel: &row.rel, badge: "", mark: Some(crate::push_status::Mark::Gone) });
         self.mark_tree_sel(ui, &row.rel, &resp);
         let _hover = resp.on_hover_text(self.tree.marks.ghost_hint(&text));
     }
@@ -459,7 +468,7 @@ impl ShaleApp {
             let (rel, kind) = (row.rel.clone(), row.kind.unwrap_or(FileKind::Other));
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
             let note = self.tree.marks.notes.get(&rel).cloned();
-            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, Tag { badge: &row.badge, mark: note.as_ref().map(|n| n.mark) });
+            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, Tag { rel: &rel, badge: &row.badge, mark: note.as_ref().map(|n| n.mark) });
             let resp = match self.tree.marks.note_hint(&rel) {
                 Some(hint) => resp.on_hover_text(hint),
                 None => resp,
@@ -478,7 +487,7 @@ impl ShaleApp {
             if resp.middle_clicked() {
                 self.actions.push(Action::Open { rel: rel.clone(), new_tab: true });
             }
-            resp.context_menu(|ui| {
+            crate::clickable::menu_key::context_menu(&resp, self.tree_cursor_on(ui, &rel), |ui| {
                 if ui.button("Open in new tab").clicked() {
                     self.actions.push(Action::Open { rel: rel.clone(), new_tab: true });
                     ui.close();
@@ -537,7 +546,7 @@ impl ShaleApp {
     }
 
     fn tags_panel(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("Tags").size(13.0).color(theme::palette().muted));
+        ui.label(egui::RichText::new("Tags").color(theme::palette().muted));
         ui.add_space(4.0);
         let Some(v) = self.vault.as_ref() else { return };
         let tags = v.all_tags();
@@ -545,14 +554,23 @@ impl ShaleApp {
             ui.label(muted("No #tags in this vault yet."));
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let mut focus = std::mem::take(&mut self.side.focus_tags);
             for (tag, n) in tags {
                 ui.horizontal(|ui| {
-                    if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(format!("#{tag}")).color(theme::palette().tag))).on_hover_text("Search for this tag").clicked() {
+                    let row = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(format!("#{tag}")).color(theme::palette().tag))).on_hover_text("Search for this tag");
+                    // the keyboard starts at the first tag; the arrows move it (NAV-011)
+                    if std::mem::take(&mut focus) {
+                        row.request_focus();
+                    }
+                    if row.gained_focus() {
+                        row.scroll_to_me(None);
+                    }
+                    if row.clicked() {
                         self.search.query = format!("#{tag}");
                         self.side.left = LeftPanel::Search;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(muted(n.to_string()).size(12.0));
+                        ui.label(muted(n.to_string()));
                     });
                 });
             }
@@ -611,7 +629,7 @@ impl ShaleApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             section_header(ui, &format!("Linked mentions  {}", bl.len()));
             if bl.is_empty() {
-                ui.label(muted(format!("No notes link to “{name}” yet.")).size(12.5));
+                ui.label(muted(format!("No notes link to “{name}” yet.")));
             }
             rows.show(ui, "linked", bl.len(), MENTION_H, |ui, i| mention_block(ui, v, actions, &bl[i]));
             ui.add_space(10.0);
@@ -622,7 +640,7 @@ impl ShaleApp {
                 }
                 None => {
                     section_header(ui, "Unlinked mentions");
-                    ui.label(muted("Searching…").size(12.5));
+                    ui.label(muted("Searching…"));
                 }
             }
         });
@@ -644,6 +662,17 @@ impl ShaleApp {
                     actions.push(Action::Open { rel: r.clone(), new_tab: false });
                 }
             });
+            if !out.external.is_empty() {
+                ui.add_space(10.0);
+                section_header(ui, &format!("{}  {}", crate::i18n::tr("links-external"), out.external.len()));
+                rows.show(ui, "external", out.external.len(), LINK_H, |ui, i| {
+                    let link = &out.external[i];
+                    let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&link.label).color(theme::palette().link))).on_hover_text(link.url.as_str());
+                    if resp.clicked() {
+                        actions.push(Action::OpenUrl(link.url.clone()));
+                    }
+                });
+            }
             if !out.outside.is_empty() {
                 // media outside the vault: no notes, nothing to create (MEDIA-016)
                 ui.add_space(10.0);
@@ -667,8 +696,8 @@ impl ShaleApp {
                         actions.push(Action::OpenLink { target: m.target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                     if writable && !m.candidates.is_empty() {
-                        ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
-                            ui.label(muted("Point the link at:").size(12.0));
+                        ui.menu_button(egui::RichText::new("Fix link"), |ui| {
+                            ui.label(muted("Point the link at:"));
                             for c in &m.candidates {
                                 if ui.button(markdown::strip_md_ext(&rel_to_string(c))).clicked() {
                                     // by names, found again in the note as it is: "Nothing to fix" when the link was changed since
@@ -745,7 +774,7 @@ impl ShaleApp {
                     // the numbers: the book's, else the note's own (BOOK-025)
                     let number = crate::reader::Extras::number_for(numbered, book.as_deref(), line, own.as_ref());
                     if let Some(n) = number {
-                        ui.label(muted(n).size(14.0));
+                        ui.label(muted(n));
                     }
                     // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146): such a title is made in each frame, the
                     // others are kept (PERF-051)
@@ -809,7 +838,7 @@ impl ShaleApp {
         let (week_monday, epoch, prefixes) = (self.cfg.calendar.week_starts_monday, self.side.settle.index_epoch(), self.cfg.search.prefixes());
         let types = self.settings_note_types(ui.ctx());
         let (view, roster) = self.graphs.split_local();
-        let env = crate::graph::Env { epoch, worker: &mut self.search_worker };
+        let env = crate::graph::Env { epoch, worker: &mut self.search_worker, keys: &self.keymap };
         if let Some(c) = view.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours, prefixes), env) {
             let id = self.graphs.local.id.clone();
             graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
@@ -829,7 +858,7 @@ impl ShaleApp {
                 ui.vertical(|ui| {
                     ui.set_width(col - 16.0);
                     ui.add_space(14.0);
-                    ui.label(egui::RichText::new("Tasks").size(28.0).color(theme::palette().text_strong));
+                    ui.label(egui::RichText::new("Tasks").size(theme::title_size()).color(theme::palette().text_strong));
                     ui.label(muted(format!("{open} open · {done} done · from every note in the vault")));
                     ui.add_space(10.0);
                     // progress bar
@@ -874,11 +903,11 @@ impl ShaleApp {
                             let name = v.file(rel).map(|f| f.display_name()).unwrap_or_default();
                             let folder = rel.parent().map(rel_to_string).filter(|s| !s.is_empty());
                             ui.horizontal_wrapped(|ui| {
-                                if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).size(15.0).color(theme::palette().text_strong))).clicked() {
+                                if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).size(theme::subheading_size()).color(theme::palette().text_strong))).clicked() {
                                     actions.push(Action::Open { rel: rel.clone(), new_tab: false });
                                 }
                                 if let Some(f) = folder {
-                                    ui.label(muted(f).size(12.0));
+                                    ui.label(muted(f));
                                 }
                             });
                             return;
@@ -1149,11 +1178,10 @@ impl ShaleApp {
                     keep = false;
                     self.focus_editor();
                 }
-                crate::thesis_bar::dialogs::Outcome::Apply(op) => {
-                    let d = d.clone();
-                    self.thesis_answer(&d, op);
-                    keep = false;
-                }
+                crate::thesis_bar::dialogs::Outcome::Apply(op) => match self.thesis_answer(d, op) {
+                    Ok(()) => keep = false,
+                    Err(why) => d.error = Some(why),
+                },
             },
             Modal::Formula(f) => keep = self.formula_modal(&ctx, f),
             Modal::Vaults(_)
@@ -1224,7 +1252,7 @@ impl ShaleApp {
                 let mut asks = crate::settings::Asks::default();
                 // the header (the search, CFG-072) and the page both work on the window's state
                 let mut st = (&mut *self, vault_path, tab, keys, find, &mut asks, false);
-                let resp = crate::dialog::Dialog::new("settings", "Settings").width(740.0).show_with_header_and_footer(
+                let resp = crate::dialog::Dialog::new("settings", "Settings").width(740.0).keys_resize().show_with_header_and_footer(
                     &ctx,
                     &mut st,
                     |ui, (app, _, tab, keys, find, asks, _)| app.settings_header(ui, tab, keys, find, asks),
@@ -1483,7 +1511,7 @@ fn task_row(ui: &mut Ui, v: &crate::vault::Vault, rel: &Path, t: &markdown::Task
         let mut d = finished;
         let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
         if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
-            actions.push(Action::ToggleTask { rel: rel.to_path_buf(), offset: t.check_offset });
+            actions.push(Action::ToggleTask { rel: rel.to_path_buf(), offset: t.check_offset, listed: true });
         }
         if t.kind == markdown::TaskKind::InProgress && !t.done {
             ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");
@@ -1504,10 +1532,10 @@ fn task_row(ui: &mut Ui, v: &crate::vault::Vault, rel: &Path, t: &markdown::Task
             }
             if let Some(due) = &t.due {
                 let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && t.open();
-                ui.label(egui::RichText::new(format!("due {due}")).size(12.0).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
+                ui.label(egui::RichText::new(format!("due {due}")).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
             }
             if only_due {
-                ui.label(muted(v.file(rel).map(|f| f.display_name()).unwrap_or_default()).size(12.0));
+                ui.label(muted(v.file(rel).map(|f| f.display_name()).unwrap_or_default()));
             }
         });
     });
@@ -1526,9 +1554,11 @@ fn mention_block(ui: &mut Ui, v: &crate::vault::Vault, actions: &mut Vec<Action>
         let shown: String = text.chars().take(160).collect();
         let resp = egui::Frame::new().fill(theme::palette().bg_primary).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(egui::RichText::new(shown).size(12.5).color(theme::palette().muted)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(shown).color(theme::palette().muted)).wrap());
         });
-        if resp.response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Go to this line").clicked() {
+        let resp = resp.response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::clickable::focus_ring(ui, &resp);
+        if resp.on_hover_text("Go to this line").clicked() {
             actions.push(Action::GotoLine { rel: src.clone(), line: *line });
         }
     }
@@ -1538,7 +1568,7 @@ fn mention_block(ui: &mut Ui, v: &crate::vault::Vault, actions: &mut Vec<Action>
 }
 
 fn section_header(ui: &mut Ui, t: &str) {
-    ui.label(egui::RichText::new(t).size(12.5).color(theme::palette().muted).strong());
+    ui.label(egui::RichText::new(t).color(theme::palette().muted).strong());
     ui.add_space(2.0);
 }
 
@@ -1563,6 +1593,11 @@ pub struct TreeDrag(pub PathBuf);
 
 /// The height of a row of the file list.
 const TREE_ROW_H: f32 = 26.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+fn tree_row_h() -> f32 {
+    crate::fonts::px(TREE_ROW_H)
+}
 /// The accessible name of the empty space below the file list, which only has a context menu (not a button).
 pub(crate) const EMPTY_LIST_SPACE: &str = "Empty space below the file list (right-click for the menu)";
 /// How far above and below the view rows are drawn too, so a scroll step finds them ready.
@@ -1579,19 +1614,27 @@ enum Lead {
 }
 
 /// What a row shows at its right end: the tag of the file ("canvas", "conflict") and the push state (XWIKI-094).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Tag<'a> {
+    /// the vault path of the row
+    rel: &'a Path,
     badge: &'a str,
     mark: Option<crate::push_status::Mark>,
 }
 
+/// The id of the row of `rel` in the file list.
+pub(crate) fn tree_row_id(rel: &Path) -> egui::Id {
+    egui::Id::unique(("tree-row", rel))
+}
+
 fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, tag: Tag) -> egui::Response {
-    let Tag { badge, mark } = tag;
-    let h = TREE_ROW_H;
+    let Tag { badge, mark, rel } = tag;
+    let h = tree_row_h();
     let look = mark.map(|m| crate::push_status::look::look(&theme::palette(), m));
     // click to open, drag to move into another folder
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
-    let resp = crate::clickable::pointer(resp);
+    let (_, r) = ui.allocate_space(Vec2::new(ui.available_width(), h));
+    // the id is the path of the row, so that the focus and an open menu stay with it when the list changes (UX-002)
+    let resp = crate::clickable::pointer(ui.interact(r, tree_row_id(rel), Sense::click_and_drag()));
     if active {
         ui.painter().rect_filled(r, CornerRadius::same(5), theme::palette().bg_active);
         crate::clickable::hover_ring(ui, &resp);
@@ -1600,6 +1643,9 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, col
     } else if let Some(tint) = look.and_then(|l| l.tint) {
         // the push state of the note or folder (XWIKI-094); the letter below stands beside it
         ui.painter().rect_filled(r, CornerRadius::same(5), tint);
+    }
+    if !active {
+        crate::clickable::focus_ring(ui, &resp);
     }
     let x = r.min.x + 6.0 + depth as f32 * 16.0;
     // indent guides
@@ -1629,11 +1675,15 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, col
     } else {
         color
     };
-    let galley = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.5), fg);
     let letter = look.map_or("", |l| l.letter);
     let letter_w = if letter.is_empty() { 0.0 } else { 18.0 };
     let clip = Rect::from_min_max(Pos2::new(tx, r.min.y), Pos2::new(r.max.x - letter_w - if badge.is_empty() { 4.0 } else { 60.0 }, r.max.y));
-    ui.painter().with_clip_rect(clip).galley(Pos2::new(tx, r.center().y - galley.size().y / 2.0), galley, fg);
+    // a name too long for the panel in large text ends in "…" (CFG-100); the whole name shows on hover
+    let mut cut = false;
+    if let Some(galley) = crate::tree_kit::elided(ui.painter(), name, theme::body_font(), fg, clip.width()) {
+        cut = galley.elided;
+        ui.painter().with_clip_rect(clip).galley(Pos2::new(tx, r.center().y - galley.size().y / 2.0), galley, fg);
+    }
     if let Some(l) = look.filter(|l| !l.letter.is_empty()) {
         let at = r.max.x - 4.0 - if badge.is_empty() { 0.0 } else { 56.0 } - 7.0;
         ui.painter().text(Pos2::new(at, r.center().y), egui::Align2::CENTER_CENTER, l.letter, FontId::proportional(12.0), l.ink);
@@ -1641,9 +1691,13 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, col
     if !badge.is_empty() {
         let br = Rect::from_min_max(Pos2::new(r.max.x - 58.0, r.center().y - 8.0), Pos2::new(r.max.x - 4.0, r.center().y + 8.0));
         ui.painter().rect_filled(br, CornerRadius::same(4), theme::palette().bg_hover);
-        ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, badge, FontId::proportional(10.5), theme::palette().muted);
+        ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, badge, theme::mark_font(), theme::palette().muted);
     }
-    resp
+    if cut {
+        resp.on_hover_text(name)
+    } else {
+        resp
+    }
 }
 
 /// Order two tree entries. Times are (created, modified); ties fall back to the name.

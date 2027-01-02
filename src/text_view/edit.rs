@@ -114,6 +114,8 @@ pub struct TextDoc {
     pub was: Option<Charset>,
     /// the file as it was read is in the history (or the history is off): the first save does not keep it again (EDIT-315)
     pub original_kept: bool,
+    /// The buffer took this version from a file another program wrote, and no save has marked the file for it yet (DATA-047).
+    pub outside: bool,
     /// the set remembered for the file does not fit its bytes (EDIT-340): the text is shown as detected and nothing is written
     /// until the person chose
     pub unused: Option<Charset>,
@@ -216,6 +218,7 @@ impl TextDoc {
             retry: Retry::default(),
             was: None,
             original_kept: false,
+            outside: false,
             unused: None,
         })
     }

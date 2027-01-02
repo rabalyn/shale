@@ -1,10 +1,10 @@
 //! What a group note is and who is in it (PPL-039), and the index of the groups of every person (PPL-040).
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 use crate::markdown;
-use crate::people::books::in_books;
+use crate::people::books::{in_books, prefixes};
 use crate::property_doc::{Holds, Property};
-use crate::vault::{name_key, Vault};
+use crate::vault::{name_key, rel_to_string, Vault};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -104,6 +104,38 @@ pub fn is_second_copy(vault: &Vault, rel: &Path) -> bool {
 /// Is the note `rel` a group note: in one of the address books `books` and a group by its text in the index (PPL-039).
 pub fn is_group_note(vault: &Vault, books: &[String], rel: &Path) -> bool {
     in_books(rel, books) && !is_second_copy(vault, rel) && vault.notes.get(rel).is_some_and(|n| is_group(&n.text))
+}
+
+/// Every group note of the address books `books` with the label it is shown with wherever a person picks one (PPL-041): its name; beside a
+/// name that two groups have, the name of its address book (`named`: folder and name of each book, `VaultSettings::book_names`); and where
+/// that is still the same, its path in the vault. No two have one label. Sorted by name, then path.
+pub fn labelled(vault: &Vault, books: &[String], named: &[(String, String)]) -> Vec<(PathBuf, String)> {
+    let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut groups: Vec<PathBuf> = vault.notes.keys().filter(|rel| is_group_note(vault, books, rel)).cloned().collect();
+    groups.sort_by_cached_key(|g| (name_key(&stem(g)), g.clone()));
+    let names = counted(groups.iter().map(|g| stem(g)));
+    let shared = |g: &Path| names.get(&name_key(&stem(g))).is_some_and(|n| *n > 1);
+    let beside = |g: &Path, of: &str| tr_args("group-label-of", &[("name", stem(g).as_str()), ("of", of)]);
+    let by_path = |g: &Path| beside(g, &rel_to_string(g));
+    let first: Vec<String> = groups.iter().map(|g| if shared(g) { book_name(g, named).map_or_else(|| by_path(g), |book| beside(g, book)) } else { stem(g) }).collect();
+    let labels = counted(first.iter().cloned());
+    let settled: Vec<String> = groups.iter().zip(first).map(|(g, label)| if shared(g) && labels.get(&name_key(&label)).is_some_and(|n| *n > 1) { by_path(g) } else { label }).collect();
+    groups.into_iter().zip(settled).collect()
+}
+
+/// How often each of `names` is there, by [`name_key`].
+fn counted(names: impl Iterator<Item = String>) -> HashMap<String, usize> {
+    let mut counted = HashMap::new();
+    for name in names {
+        *counted.entry(name_key(&name)).or_insert(0) += 1;
+    }
+    counted
+}
+
+/// The name of the address book the note `rel` is in; of two nested books the inner one.
+pub fn book_name<'a>(rel: &Path, named: &'a [(String, String)]) -> Option<&'a str> {
+    let inside = named.iter().filter(|(folder, _)| in_books(rel, std::slice::from_ref(folder)));
+    inside.max_by_key(|(folder, _)| prefixes(std::slice::from_ref(folder)).first().map_or(0, String::len)).map(|(_, name)| name.as_str())
 }
 
 /// Is the note `rel` a person: a note of an address book that is no group.

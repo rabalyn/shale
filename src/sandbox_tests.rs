@@ -71,6 +71,14 @@ fn sec_037_child_of_the_sandbox_tests() {
     std::process::exit(if worked { 0 } else { 1 });
 }
 
+/// [`crate::program::confined`] with the temp folder in this process's own: the program starts as a second test program, which makes a folder for
+/// its process (the copies of the ssh configuration) and is replaced by the real one before it could remove it.
+fn confined(program: &Path, policy: &Policy) -> Command {
+    let mut cmd = crate::program::confined(program, policy);
+    cmd.env("TMPDIR", crate::userdirs::temp_dir());
+    cmd
+}
+
 /// Run the child confined by `policy` with `what`; whether it worked and whether the sandbox was there.
 fn attempt(policy: &Policy, what: &str) -> (bool, bool) {
     let (status, confined) = attempt_status(policy, what);
@@ -93,7 +101,7 @@ fn attempt_status_with(policy: &Policy, what: &str, with_etc: bool) -> (std::pro
     // the program itself, with the libraries it stands on
     policy.read.extend([exe.clone(), "/usr".into(), "/lib".into(), "/lib64".into(), "/proc/self".into()]);
     policy.read.extend(with_etc.then(|| PathBuf::from("/etc")));
-    let mut cmd = crate::program::confined(&exe, &policy);
+    let mut cmd = confined(&exe, &policy);
     cmd.args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture", "--test-threads=1"]).env(TRY, what);
     let confined = support().files;
     (cmd.output().unwrap().status, confined)
@@ -482,7 +490,7 @@ fn sec_060_a_program_that_starts_in_a_hidden_root_works_in_its_folder_again_and_
     let exe = std::env::current_exe().unwrap();
     let mut run = policy.clone();
     run.read.extend([exe.clone(), "/usr".into(), "/lib".into(), "/lib64".into(), "/etc".into(), "/proc/self".into()]);
-    let mut cmd = crate::program::confined(&exe, &run);
+    let mut cmd = confined(&exe, &run);
     cmd.current_dir(&work).args(["--exact", "sandbox_tests::sec_037_child_of_the_sandbox_tests", "--nocapture", "--test-threads=1"]).env(TRY, "write:relative.txt");
     assert!(cmd.output().unwrap().status.success(), "a file with a relative name is made in the working directory");
     assert!(work.join("relative.txt").exists());
@@ -570,7 +578,7 @@ fn sec_060_ssh_still_reads_its_included_system_configuration_in_the_namespace_th
     let mut policy = Policy { unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
     policy.read.extend(["/usr", "/lib", "/lib64", "/etc", "/proc"].map(PathBuf::from));
     policy.write.push("/dev/null".into());
-    let out = crate::program::confined(ssh, &policy).args(["-G", "localhost"]).stdin(std::process::Stdio::null()).output().unwrap();
+    let out = confined(ssh, &policy).args(["-G", "localhost"]).stdin(std::process::Stdio::null()).output().unwrap();
     assert!(out.status.success(), "ssh -G: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -627,7 +635,7 @@ fn sec_060_ssh_reads_the_whole_system_configuration_chain_under_the_hiding_of_a_
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &none };
     // the policy of a push over ssh (it hides the roots, so the user namespace is there and every file of /etc is owned by nobody)
     let policy = git::remote(&run, &Remote::Ssh(None));
-    let out = crate::program::confined(ssh, &policy).args(["-G", "localhost"]).env("HOME", &d.dir).stdin(std::process::Stdio::null()).output().unwrap();
+    let out = confined(ssh, &policy).args(["-G", "localhost"]).env("HOME", &d.dir).stdin(std::process::Stdio::null()).output().unwrap();
     assert!(out.status.success(), "ssh -G with the real /etc/ssh: {}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("hostname localhost"), "{}", String::from_utf8_lossy(&out.stdout));
 }
@@ -756,6 +764,13 @@ fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable()
     }
     if !free("resolve:github.com") {
         eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
+        return;
+    }
+    // a confined curl has no network for a lookup of its own (the broker looks names up, SEC-071): only the socket of systemd-resolved
+    // answers it, which the system asks where nsswitch.conf names it (Ubuntu as installed does not)
+    let sources = std::fs::read_to_string("/etc/nsswitch.conf").unwrap_or_default();
+    if !sources.lines().any(|l| l.trim_start().strip_prefix("hosts:").is_some_and(|l| l.split_whitespace().any(|w| w == "resolve"))) {
+        eprintln!("SKIPPED: this system looks names up over the network, not over the socket of systemd-resolved");
         return;
     }
     assert!(not_dumpable("resolve:github.com"), "a public name is resolved");

@@ -126,7 +126,7 @@ fn unpack(exp: &Expected, bytes: &[u8], ctx: &Context, dest: &Path) -> Result<Un
     }
     archive::extract_with(bytes, dest, LIMITS)?;
     let text = crate::fsutil::read_small_to_string(dest.join("manifest.toml"), MAX_MANIFEST).ok_or("the package has no readable manifest.toml")?;
-    let manifest: Manifest = toml::from_str(&text).map_err(|e| format!("manifest.toml is not a manifest ({e})"))?;
+    let manifest: Manifest = crate::extension::texts::check_manifest(&text, &crate::extension::texts::Package::downloaded(dest.to_path_buf(), exp.id))?;
     if manifest.id != exp.id {
         return Err(format!("manifest.toml is of the add-on {:?}, the file name says {:?}", manifest.id, exp.id));
     }

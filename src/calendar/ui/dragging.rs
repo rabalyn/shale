@@ -20,7 +20,7 @@ impl State {
         // Ctrl+Z undoes the last move while the pointer is over the calendar (not in a text field, not in the editor beside it)
         let ctx = ui.ctx().clone();
         let over = ctx.pointer_hover_pos().is_some_and(|p| ui.min_rect().contains(p));
-        if action.is_none() && store.undo_title().is_some() && over && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+        if action.is_none() && !self.keys_elsewhere && store.undo_title().is_some() && over && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
             action = Some(CalAction::Undo);
         }
         action
@@ -78,7 +78,7 @@ impl State {
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("calendar-drag-box")));
         let pal = theme::palette();
         if let Some(why) = &g.blocked {
-            let galley = painter.layout_no_wrap(why.clone(), crate::fonts::font(12.0), pal.link_missing);
+            let galley = painter.layout_no_wrap(why.clone(), theme::body_font(), pal.link_missing);
             let r = egui::Rect::from_min_size(p + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(12.0, 8.0));
             painter.rect_filled(r, CornerRadius::same(5), pal.bg_secondary);
             painter.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0, pal.link_missing), egui::StrokeKind::Inside);
@@ -89,7 +89,7 @@ impl State {
             painter.rect_filled(r, CornerRadius::same(4), pal.accent.gamma_multiply(0.28));
             painter.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
             if !tg.label.is_empty() {
-                painter.text(r.min + egui::vec2(6.0, 3.0), Align2::LEFT_TOP, &tg.label, crate::fonts::font(11.0), pal.text_strong);
+                painter.text(r.min + egui::vec2(6.0, 3.0), Align2::LEFT_TOP, &tg.label, theme::body_font(), pal.text_strong);
             }
         }
     }

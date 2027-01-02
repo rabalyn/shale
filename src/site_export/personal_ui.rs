@@ -69,7 +69,7 @@ impl ShaleApp {
                     for f in list.iter().take(SHOWN) {
                         let at = if f.line > 0 { format!(" ({})", crate::markdown::line_numbers::label(front, f.line - 1)) } else { String::new() };
                         ui.label(format!("{}{at}", f.kind.label()));
-                        ui.label(egui::RichText::new(&f.preview).small().color(crate::theme::palette().muted));
+                        ui.label(egui::RichText::new(&f.preview).color(crate::theme::palette().muted));
                     }
                     if list.len() > SHOWN {
                         crate::theme::hint(ui, format!("and {} more in this note", list.len() - SHOWN));
@@ -97,7 +97,9 @@ impl ShaleApp {
             Some(Choice::ExcludeNote(rel)) => self.publish_exclude(&rel, false),
             Some(Choice::ExcludeFolder(dir)) => self.publish_exclude(&dir, true),
             Some(Choice::PublishAnyway) => self.publish_allow(&found),
-            Some(Choice::Cancel) => self.publishing.personal = None,
+            Some(Choice::Cancel) => {
+                self.publishing.personal = None;
+            }
             None => {}
         }
     }
@@ -142,6 +144,6 @@ impl ShaleApp {
             return;
         }
         self.publishing.personal = None;
-        self.start_publish(false);
+        self.start_publish(Default::default());
     }
 }

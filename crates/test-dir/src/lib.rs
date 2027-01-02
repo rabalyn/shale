@@ -14,8 +14,13 @@
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, Once};
+use std::sync::{Condvar, Mutex, MutexGuard, Once, PoisonError};
 use std::time::Duration;
+
+/// How long a test waits for a job, a thread, a child process or a server before it fails: a guard against a hang, never a
+/// statement about speed (DEV-130). It is long because `cargo test --release` runs thousands of tests as threads of one
+/// process, where one git job can take a minute. A test that passes never waits this long.
+pub const HANG_GUARD: Duration = Duration::from_secs(300);
 
 /// Makes the names of the folders unique within this process (threads of one test binary).
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -172,6 +177,82 @@ impl TestDir {
     }
 }
 
+/// The folders a thread of the code under test is at work in, and the removals that wait for one of them (DEV-055). Each path is
+/// kept in two forms: as given and with its links resolved.
+struct Registry {
+    next: u64,
+    held: Vec<(u64, [PathBuf; 2])>,
+    waiting: Vec<[PathBuf; 2]>,
+}
+
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry { next: 0, held: Vec::new(), waiting: Vec::new() });
+static RELEASED: Condvar = Condvar::new();
+
+/// A test that panicked while it held the lock does not break the others.
+fn registry() -> MutexGuard<'static, Registry> {
+    REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `path` as given, and with the links of its nearest existing folder resolved (macOS `/var`, Windows short names and `\\?\`).
+fn forms(path: &Path) -> [PathBuf; 2] {
+    let resolved = path.ancestors().find_map(|a| Some(a.canonicalize().ok()?.join(path.strip_prefix(a).ok()?)));
+    [path.to_path_buf(), resolved.unwrap_or_else(|| path.to_path_buf())]
+}
+
+/// Is `path` at or below `root`, in one of their forms?
+fn below(path: &[PathBuf; 2], root: &[PathBuf; 2]) -> bool {
+    path.iter().any(|p| root.iter().any(|r| p.starts_with(r)))
+}
+
+/// The mark of [`in_use`]; dropping it lifts it.
+#[must_use = "the folder is marked only while this is held"]
+pub struct InUse(u64);
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        registry().held.retain(|(id, _)| *id != self.0);
+        RELEASED.notify_all();
+    }
+}
+
+/// Marks that a thread of the code under test may make or write below `path` until the mark is dropped: a [`TestDir`] at or
+/// above `path` is not removed before (DEV-055). Take it before the thread starts and move it into the thread.
+pub fn in_use(path: &Path) -> InUse {
+    let path = forms(path);
+    let mut reg = registry();
+    reg.next += 1;
+    let id = reg.next;
+    reg.held.push((id, path));
+    InUse(id)
+}
+
+/// Does the removal of the folder that holds `path` wait for a mark of [`in_use`]? For a test of the wait.
+pub fn removal_waits_for(path: &Path) -> bool {
+    let path = forms(path);
+    registry().waiting.iter().any(|root| below(&path, root))
+}
+
+/// Waits until nothing at or below `root` is marked. No time limit (DEV-130): after a while one line says who waits for whom,
+/// so a hang explains itself.
+fn wait_until_free(root: &Path) {
+    let root = forms(root);
+    let busy = |reg: &mut Registry| reg.held.iter().any(|(_, path)| below(path, &root));
+    let mut reg = registry();
+    if !busy(&mut reg) {
+        return;
+    }
+    reg.waiting.push(root.clone());
+    let (mut reg, waited) = RELEASED.wait_timeout_while(reg, Duration::from_secs(10), busy).unwrap_or_else(PoisonError::into_inner);
+    if waited.timed_out() {
+        let who: Vec<_> = reg.held.iter().filter(|(_, path)| below(path, &root)).map(|(_, path)| path[0].display().to_string()).collect();
+        eprintln!("test-dir: the removal of {} still waits for work in {}", root[0].display(), who.join(", "));
+        reg = RELEASED.wait_while(reg, busy).unwrap_or_else(PoisonError::into_inner);
+    }
+    if let Some(i) = reg.waiting.iter().position(|w| *w == root) {
+        reg.waiting.swap_remove(i);
+    }
+}
+
 impl Deref for TestDir {
     type Target = Path;
     fn deref(&self) -> &Path {
@@ -202,6 +283,8 @@ impl Drop for TestDir {
             let _ = std::fs::write(self.root.join(PANIC_MARKER), b"");
             return;
         }
+        // a vault load that still runs would make the folder again (DEV-055)
+        wait_until_free(&self.root);
         // a thread of the app under test may still write a file while the folder is removed ("directory not empty"): tried
         // again for a moment; other errors are ignored: Windows may still hold a handle
         for _ in 0..50 {

@@ -41,7 +41,9 @@ pub mod launch;
 pub mod link_demo;
 pub mod link_fetch;
 pub mod link_source;
+pub mod lists;
 pub mod net;
+pub mod net_write;
 pub mod package;
 pub mod sandbox;
 pub mod services;
@@ -49,6 +51,7 @@ pub mod sink;
 pub mod supervise;
 pub mod takeover;
 mod takeover_zammad;
+pub mod texts;
 pub mod watch;
 
 #[cfg(test)]

@@ -21,11 +21,12 @@ const GONE_ANY: [&str; 4] = ["OLEObject", "oleObj", "ocx", "activeX"];
 /// with its data source, a frame set.
 const GONE_W: [&str; 8] = ["attachedTemplate", "subDocument", "altChunk", "object", "control", "mailMerge", "frameset", "frame"];
 
-/// Parts that never stay: macros, the user interface of a macro, embedded objects and controls, imported chunks.
-const GONE_PARTS: [&str; 6] = ["word/embeddings/", "word/activeX/", "customUI/", "word/vbaProject", "word/vbaData", "word/afchunk"];
+/// Parts that never stay: macros, the user interface of a macro, embedded objects and controls, imported chunks, and the
+/// custom properties, where pandoc writes what Shale hands it with `-M`, paths of this computer among them (DOCX-009).
+const GONE_PARTS: [&str; 7] = ["word/embeddings/", "word/activeX/", "customUI/", "word/vbaProject", "word/vbaData", "word/afchunk", "docProps/custom.xml"];
 
 /// The relationship types (their last word, lower case) that never stay, external or not.
-const GONE_TYPES: [&str; 12] = ["attachedtemplate", "subdocument", "oleobject", "frame", "afchunk", "vbaproject", "vbaprojectsignature", "vbadata", "keymapcustomizations", "control", "activexcontrolbinary", "package"];
+const GONE_TYPES: [&str; 13] = ["custom-properties", "attachedtemplate", "subdocument", "oleobject", "frame", "afchunk", "vbaproject", "vbaprojectsignature", "vbadata", "keymapcustomizations", "control", "activexcontrolbinary", "package"];
 
 /// A relationship's target as the name of the part in the zip: relative to the folder of the part the relationships are of.
 pub(super) fn target_name(rels: &str, target: &str) -> String {
@@ -245,7 +246,7 @@ fn tidy_content_types(file: &mut Package) {
 
 /// Take out of `file` what runs or fetches when Word opens it (SEC-094): the relationships to remote templates, objects
 /// and files (`links`: hyperlinks to `http(s):` and `mailto:` addresses stay, as in the finished file), the elements and
-/// parts of embedded objects, controls, macros and imported chunks, a link or object whose relationship went, and the
+/// parts of embedded objects, controls, macros and imported chunks, the custom properties, a link or object whose relationship went, and the
 /// fields other than page numbers, the table of contents and references. `Err` names the part that cannot be read.
 pub(super) fn clean(file: &mut Package, links: bool) -> Result<(), String> {
     let removed = clean_relationships(file, links, !links)?;

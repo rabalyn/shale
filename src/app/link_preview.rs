@@ -4,10 +4,11 @@
 
 use super::{handle_editor_action, handle_reader_action, ShaleApp, View};
 use crate::link_preview::{clamp_size, content_for, size_of, take_click, take_hover, target_at, Content, Grip, Open, Outcome, Target, GRAB, HOVER_GRACE};
+use crate::reader::{placed, ReaderAction};
 use crate::{markdown, theme};
 use eframe::egui::{self, Align2, Pos2, Rect, Ui, Vec2};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn hash_text(text: &str) -> u64 {
@@ -37,7 +38,18 @@ impl ShaleApp {
         // Esc goes to the innermost layer: a picture shown fullscreen in the preview closes first (KEY-062)
         let esc = crate::overlay::may_take_esc(ui.ctx(), open.id);
         let outcome = ui.input_mut(|i| open.keys(i, esc));
+        let resized = std::mem::take(&mut open.resized_by_key).then_some(open.size);
+        if let Some(size) = resized {
+            self.keep_preview_size(size);
+        }
         self.link_preview_outcome(outcome);
+    }
+
+    /// The size is a setting that every preview uses; it is kept when a drag ends and after each key (EDIT-037).
+    fn keep_preview_size(&mut self, size: Vec2) {
+        self.cfg.link_preview_width = size.x.round() as u32;
+        self.cfg.link_preview_height = size.y.round() as u32;
+        self.save_config();
     }
 
     /// The keys of the preview lead to one of three outcomes; this is the one place that does what they
@@ -74,6 +86,15 @@ impl ShaleApp {
             return Some((editor.vim.cursor, false));
         }
         editor.selection_chars(ctx).map(|(at, _)| (at, true))
+    }
+
+    /// The action "Follow the link under the cursor" (EDIT-023): the editor does at its next frame what a click there does.
+    pub(super) fn follow_link_key(&mut self, ctx: &egui::Context) {
+        let Some((cursor, _)) = self.preview_cursor(ctx) else { return };
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            t.editor.key_follow(cursor, ctx.cumulative_frame_nr());
+            ctx.request_repaint();
+        }
     }
 
     /// The action `normal.link_preview` (EDIT-033) and the command "Preview the link at the cursor" (EXT-438): open the
@@ -133,10 +154,15 @@ impl ShaleApp {
         }
     }
 
+    /// What the preview of `target` shows now.
+    fn preview_content(&self, ctx: &egui::Context, target: &Target) -> Option<Content> {
+        let vault = self.vault.as_ref()?;
+        Some(content_for(ctx, target, vault, &|r| self.text_now(r).map(str::to_string), self.cfg.numbered_headings, &|r| self.book_heading_numbers(r)))
+    }
+
     /// Open the preview of `target` hanging at `anchor`; `state` is what it belongs to (tab, cursor, text).
     fn open_preview(&mut self, ctx: &egui::Context, target: Target, state: (u64, usize, u64), anchor: Rect, by_hover: bool) {
-        let Some(vault) = self.vault.as_ref() else { return };
-        let content = content_for(ctx, &target, vault, &|r| self.notes.get(r).map(|d| d.text.clone()).or_else(|| vault.notes.get(r).map(|n| n.text.clone())), self.cfg.numbered_headings, &|r| self.book_heading_numbers(r));
+        let Some(content) = self.preview_content(ctx, &target) else { return };
         if let Content::Web { url } = &content {
             let c = ctx.clone();
             self.link_preview.load(url, move || c.request_repaint());
@@ -244,6 +270,7 @@ impl ShaleApp {
             crate::link_preview::set_card_open(&ctx, None);
             return;
         }
+        self.refill_preview(&ctx);
         let Some(vault) = self.vault.as_ref() else { return };
         let fonts = self.fonts.editor();
         let (base, dark) = (fonts.rendered.size, self.cfg.interface.dark_canvas);
@@ -256,8 +283,9 @@ impl ShaleApp {
         let (size, pad, anchor, id) = (open.size, open.pad, open.anchor, open.id);
         let x = (anchor.min.x + open.shift_x).min(screen.right() - size.x - 8.0).max(screen.left() + 8.0);
         // below the cursor row, above it when the room below is too small and the room above is not
+        let shift_y = open.shift_y;
         let below = anchor.max.y + 4.0 + size.y <= screen.bottom() - 8.0 || anchor.min.y - 4.0 - size.y < screen.top();
-        let (pos, pivot) = if below { (Pos2::new(x, anchor.max.y + 4.0), Align2::LEFT_TOP) } else { (Pos2::new(x, anchor.min.y - 4.0), Align2::LEFT_BOTTOM) };
+        let (pos, pivot) = if below { (Pos2::new(x, anchor.max.y + 4.0 + shift_y), Align2::LEFT_TOP) } else { (Pos2::new(x, anchor.min.y - 4.0 + shift_y), Align2::LEFT_BOTTOM) };
         let stroke = stroke_of(open.focused);
         let (scenes, media) = (&mut self.scenes, &self.media);
         let pictures = self.addons_app.link_pictures();
@@ -294,28 +322,73 @@ impl ShaleApp {
             if ended {
                 open.resizing = false;
                 let size = open.size;
-                // the size is a setting that every preview uses; it is kept when the drag ends
-                self.cfg.link_preview_width = size.x.round() as u32;
-                self.cfg.link_preview_height = size.y.round() as u32;
-                self.save_config();
+                self.keep_preview_size(size);
             }
         }
         if let Some((a, from)) = clicked {
-            let toggles = matches!(
-                a,
-                crate::reader::ReaderAction::ToggleTask(_)
-                    | crate::reader::ReaderAction::ToggleCallout { .. }
-                    | crate::reader::ReaderAction::AddAttendee { .. }
-                    | crate::reader::ReaderAction::SetProperty { .. }
-                    | crate::reader::ReaderAction::RemoveProperty(_)
-                    | crate::reader::ReaderAction::AddProperty { .. }
-                    | crate::reader::ReaderAction::DeclareType { .. }
-                    | crate::reader::ReaderAction::MatchContact(_)
-            );
-            handle_reader_action(&mut self.actions, a, &from);
-            if !toggles {
-                self.link_preview_outcome(Outcome::Close);
-            }
+            self.preview_action(a, &from);
+        }
+    }
+
+    /// The text of the note `rel` as it is now: the open note, else what the vault has.
+    fn text_now(&self, rel: &Path) -> Option<&str> {
+        self.notes.get(rel).map(|d| d.text.as_str()).or_else(|| self.vault.as_ref()?.notes.get(rel).map(|n| n.text.as_str()))
+    }
+
+    /// The open preview of a note is filled anew when the note changed (a tick in the preview, a save that stamps the properties, a sync), so that
+    /// what it shows, and what a click in it stands for, is the note as it is (EDIT-507).
+    fn refill_preview(&mut self, ctx: &egui::Context) {
+        let Some(open) = self.link_preview.open.as_ref() else { return };
+        let Content::Note { rel, source, .. } = &open.content else { return };
+        if self.text_now(rel).unwrap_or_default() == source.note {
+            return;
+        }
+        let Some(content) = self.preview_content(ctx, &open.target) else { return };
+        if let Some(open) = self.link_preview.open.as_mut() {
+            open.content = content;
+        }
+    }
+
+    /// Carry out what a click in the preview of the note `rel` asks for. What works at a place of the note (a task, a fold mark) is found again in
+    /// the note as it is now, or not done, which a message says; a property is changed by its name (EDIT-507). What changes the note leaves the
+    /// preview open.
+    pub(super) fn preview_action(&mut self, a: ReaderAction, rel: &Path) {
+        let Some(Content::Note { text, source, .. }) = self.link_preview.open.as_ref().map(|o| &o.content) else { return };
+        if let ReaderAction::ToggleTask(at) = a {
+            let (text, source) = (text.clone(), source.clone());
+            return self.tick_shown(rel, &|now| source.place_in(now, &text, at));
+        }
+        let now = self.text_now(rel).unwrap_or_default();
+        let Some(a) = placed(a, |at| source.place_in(now, text, at)) else {
+            return self.toast(super::callout_fold::NOT_SAVED);
+        };
+        let stays = matches!(
+            a,
+            ReaderAction::ToggleCallout { .. }
+                | ReaderAction::AddAttendee { .. }
+                | ReaderAction::SetProperty { .. }
+                | ReaderAction::RemoveProperty(_)
+                | ReaderAction::AddProperty { .. }
+                | ReaderAction::DeclareType { .. }
+                | ReaderAction::MatchContact(_)
+        );
+        handle_reader_action(&mut self.actions, a, rel);
+        if !stays {
+            self.link_preview_outcome(Outcome::Close);
+        }
+    }
+
+    /// Tick or untick the task of the note `rel` whose mark `place` finds in its text, as one step of undo of an open note.
+    fn tick_shown(&mut self, rel: &Path, place: &dyn Fn(&str) -> Option<usize>) {
+        if let Some(before) = self.notes.get(rel).map(|d| d.text.clone()) {
+            self.undo.of(rel).checkpoint(&before);
+        }
+        let changed = self.change_note(rel, &|t| place(t).is_some_and(|mark| markdown::toggle_task_at(t, mark)));
+        if let Some(after) = self.notes.get(rel).map(|d| d.text.clone()) {
+            self.undo.of(rel).checkpoint(&after);
+        }
+        if !changed {
+            self.say_not_ticked(rel);
         }
     }
 }

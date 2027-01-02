@@ -163,7 +163,7 @@ fn sec_054_a_connection_that_sends_nothing_does_not_keep_others_from_being_answe
     let b = broker(&dir);
     let lease = b.lease(None, 5).unwrap();
     let [_, (_, nonce)] = lease.env();
-    let _idle = crate::instance::socket::connect(b.dir(), std::time::Duration::from_secs(1)).unwrap();
+    let _idle = crate::git::askpass_socket::connect(b.dir(), std::time::Duration::from_secs(1)).unwrap();
     assert_eq!(token(ask(b.dir(), &nonce.to_string_lossy(), PROMPT)), Some("tok-ada".into()));
 }
 
@@ -282,4 +282,65 @@ fn sec_060_the_folder_of_the_channel_is_one_where_the_socket_stays_even_when_the
     let dir = std::path::PathBuf::from(&lease.env()[0].1);
     assert_eq!(dir.parent(), Some(own.as_path()));
     assert!(std::fs::read_dir(&dir).unwrap().next().is_some(), "the socket is in {}", dir.display());
+}
+
+/// A login for the user `ada` of `https://git.test`.
+fn answers() -> Arc<Answers> {
+    Arc::new(|p: &credentials::Prompt| Some(Secret::new(if p.password { "pw" } else { "ada" })))
+}
+
+fn asks(lease: &Lease, prompt: &str) -> Option<String> {
+    let [(_, dir), (_, nonce)] = lease.env();
+    token(ask(Path::new(&dir), nonce.to_str().unwrap(), prompt))
+}
+
+// spec: SEC-122
+#[test]
+fn sec_122_a_process_of_the_run_gets_the_login_of_the_one_server_only() {
+    #[cfg(windows)]
+    let job = Some(crate::broker::peer::own_test_job().to_string());
+    #[cfg(not(windows))]
+    let job = None;
+    let lease = lease_with("https://git.test", answers()).unwrap();
+    lease.belongs_to(std::process::id(), job);
+    assert_eq!(asks(&lease, "Username for 'https://git.test': ").as_deref(), Some("ada"));
+    assert_eq!(asks(&lease, "Password for 'https://ada@git.test': ").as_deref(), Some("pw"));
+    for other in ["https://evil.test", "http://git.test", "https://git.test:8443", "https://git.test.evil.test"] {
+        assert_eq!(asks(&lease, &format!("Password for '{other}': ")), None, "{other}");
+    }
+}
+
+// spec: SEC-122
+#[test]
+fn sec_122_a_process_outside_the_run_gets_nothing_with_the_right_nonce() {
+    // the run is another program: this one is not among its processes
+    let mut other = crate::program::unconfined(std::env::current_exe().unwrap(), crate::program::Why::TestOnly);
+    other.args(["--exact", "git::askpass_channel_tests::waits_for_its_end"]).env("SHALE_TEST_WAITS", "1").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null());
+    let mut child = crate::program::spawn(&mut other).unwrap();
+    let lease = lease_with("https://git.test", answers()).unwrap();
+    lease.belongs_to(child.id(), Some("Local\\shale-run-of-another".to_string()));
+    assert_eq!(asks(&lease, "Password for 'https://ada@git.test': "), None);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The other program of the test above: it lives until its input ends.
+#[test]
+fn waits_for_its_end() {
+    if std::env::var_os("SHALE_TEST_WAITS").is_some() {
+        let _ = std::io::stdin().read_line(&mut String::new());
+    }
+}
+
+// spec: SEC-122
+#[test]
+fn sec_122_of_two_leases_only_the_one_that_was_answered_is_marked() {
+    let dir = TestDir::new("askpass-channel-marked");
+    let b = broker(&dir);
+    let (asked, quiet) = (b.lease(None, 8).unwrap(), b.lease(None, 8).unwrap());
+    assert!(!asked.answered() && !quiet.answered());
+    // a question without an answer marks nothing
+    assert_eq!(asks(&quiet, "Password for 'https://bob@git.test': "), None);
+    assert_eq!(asks(&asked, PROMPT).as_deref(), Some("tok-ada"));
+    assert!(asked.answered() && !quiet.answered());
 }

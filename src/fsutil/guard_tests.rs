@@ -418,6 +418,8 @@ const EXCEPTIONS: &[Exception] = &[
         reason: "the build script runs before the program and the crates it uses exist; it reads the repository's CHANGELOG.md and writes generated source into Cargo's own OUT_DIR of this build",
     },
     Exception { file: "src/console.rs", function: "attach_parent", reason: "it opens the console devices of Windows (CONIN$, CONOUT$), which are no files (BUILD-042)" },
+    Exception { file: "src/sandbox/dacl.rs", function: "open", reason: "it opens a file or folder only for its access list (READ_CONTROL and WRITE_DAC, SEC-108), without the right to read or write what is in it" },
+    Exception { file: "src/sandbox/dacl.rs", function: "shared_outside", reason: "it opens a file or folder only to ask for its names and its number of links (SEC-121, SYNC-252), and reads nothing in it" },
     Exception {
         file: "src/opener.rs",
         function: "mark_downloaded",

@@ -69,4 +69,9 @@ case_ no scripts/test-land.sh scripts/make-tag.sh
 case_ no tests/bench_scripts.rs
 case_ no docs/Cargo.toml
 
+# the break: let bench-tests-wanted.sh pipe `git diff` into grep again, so that a failing git answers "no"
+got=$(sh scripts/bench-tests-wanted.sh no-such-commit HEAD 2>/dev/null); rc=$?
+N=$((N + 1))
+if [ "$rc" != 0 ] && [ "$got" != no ]; then echo "ok $N - a change that cannot be read is an error, not a \"no\""; else echo "not ok $N - a change that cannot be read is an error (exit $rc, '$got')"; FAILED=1; fi
+
 exit "$FAILED"

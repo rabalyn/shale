@@ -98,8 +98,9 @@ pub fn write_files(tree: &TreeGuard, root: &Path) -> io::Result<(usize, usize)> 
             continue;
         }
         let path = under(root, &format!("{NOTES_DIR}/{}.md", f.id));
+        crate::vault::write_path(root, &path)?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::fsutil::make_dirs_in(root, dir)?;
         }
         match crate::fsutil::create_new(&path, f.text.as_bytes()) {
             Ok(()) => written += 1,
@@ -117,7 +118,9 @@ pub fn add_to_vault(tree: &TreeGuard, root: &Path, settings: &mut VaultSettings,
     let mut added = Added { files, skipped, ..Added::default() };
     if with_rules || with_book {
         for f in folders().iter().filter(|f| !f.starts_with(NOTES_DIR)) {
-            std::fs::create_dir_all(under(root, f))?;
+            let folder = under(root, f);
+            crate::vault::write_path(root, &folder)?;
+            crate::fsutil::make_dirs_in(root, &folder)?;
         }
     }
     if with_rules {

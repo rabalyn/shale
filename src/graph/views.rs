@@ -444,7 +444,7 @@ impl Store {
         tree.covers(&self.root)?;
         let dir = self.dir();
         crate::fsutil::ensure_no_links(&self.root, &dir)?;
-        std::fs::create_dir_all(&dir)?;
+        crate::fsutil::make_dirs_in(&self.root, &dir)?;
         let (abs, rel) = (self.path(id), Path::new(".shale").join("graphs").join(format!("{}.json", id.as_str())));
         let mut kept: Vec<PathBuf> = Vec::new();
         for _ in 0..crate::vault::NOTE_TRIES {
@@ -514,6 +514,9 @@ pub fn take_old(settings: &mut VaultSettings) -> Option<Look> {
     settings.graph_filter = with_numbers(GraphFilter::default(), &settings.graph_filter);
     Some(Look::new(layout, own.clamped(), std::mem::take(&mut settings.graph_follow)))
 }
+
+/// A view that is not in its file: its id, its title and the bytes the file would get.
+pub type Unwritten = (GraphId, String, Vec<u8>);
 
 /// The views of the window: the graph tab `main` and the graph of the side panel `side` are always there, every other view while a tab
 /// shows it. Closing a tab drops the view from memory, never its file (LINK-070).
@@ -821,18 +824,35 @@ impl Graphs {
     }
 
     /// The views with a change that waits: the id, the title and the bytes of the file they would be written as.
-    pub fn unsaved_files(&self, unix: u64) -> Vec<(GraphId, String, Vec<u8>)> {
+    pub fn unsaved_files(&self, unix: u64) -> Vec<Unwritten> {
         if !self.store.as_ref().is_some_and(|s| s.write) {
             return vec![];
         }
         [&self.global, &self.local].into_iter().chain(self.more.iter()).filter_map(|v| v.save.pending_bytes(&v.name, &v.look(), unix).map(|b| (v.id.clone(), v.title().to_string(), b))).collect()
     }
 
-    /// Write every view that has a change that waits (the vault closes, LINK-072); the problems, and the other versions that were kept as a copy (#1433).
-    pub fn flush_all(&mut self, tree: &TreeGuard) -> Vec<String> {
+    /// Write every view that has a change that waits (the vault closes or the program ends, LINK-072). First: the problems, and the other versions that were kept
+    /// as a copy (#1433). Second: the views whose write failed, as [`Graphs::unsaved_files`] gives them; a failed write is not marked any more, so this is the
+    /// last that knows of the change (#1550).
+    pub fn flush_all(&mut self, tree: &TreeGuard) -> (Vec<String>, Vec<Unwritten>) {
+        let (mut told, mut failed) = (vec![], vec![]);
         let Graphs { global, local, more, store, .. } = self;
-        let Some(store) = store.as_ref() else { return vec![] };
-        [global, local].into_iter().chain(more.iter_mut()).filter_map(|v| v.flush(tree, store)).collect()
+        let Some(store) = store.as_ref() else { return (told, failed) };
+        let unix = crate::scheduler::unix_now();
+        for v in [global, local].into_iter().chain(more.iter_mut()) {
+            if !v.save.pending() {
+                continue;
+            }
+            let bytes = v.save.pending_bytes(&v.name, &v.look(), unix);
+            match v.write(tree, store, Instant::now(), unix, true) {
+                Ok((_, said)) => told.extend(said),
+                Err(e) => {
+                    told.push(e);
+                    failed.extend(bytes.map(|b| (v.id.clone(), v.title().to_string(), b)));
+                }
+            }
+        }
+        (told, failed)
     }
 }
 

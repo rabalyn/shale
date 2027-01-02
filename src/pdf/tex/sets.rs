@@ -798,7 +798,7 @@ fn put_logo(tree: &TreeGuard, vault: &Path, set: &SetInfo, stem: &str, from: &Pa
     let name = format!("{stem}.{ext}");
     let dir = set.dir.join("logo");
     crate::vault::write_path(vault, &dir).map_err(|e| format!("the logo folder could not be made ({e})"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("the logo folder could not be made ({e})"))?;
+    crate::fsutil::make_dirs_in(vault, &dir).map_err(|e| format!("the logo folder could not be made ({e})"))?;
     let target = dir.join(&name);
     let rel = target.strip_prefix(vault).map_err(|_| "the logo could not be written (it is not in the vault)".to_string())?;
     for _ in 0..crate::vault::NOTE_TRIES {

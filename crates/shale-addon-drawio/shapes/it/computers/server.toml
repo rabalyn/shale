@@ -1,0 +1,63 @@
+format = 1
+name = "Server"
+description = "A rack server."
+role = "server"
+keywords = ["computer"]
+source = "General shape, not a product"
+body = "rack-1u"
+
+[[ports]]
+id = "lan-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 1"
+
+[[ports]]
+id = "lan-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 2"
+
+[[ports]]
+id = "management"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Management LAN"
+
+[[ports]]
+id = "vga-out"
+kind = "vga"
+dir = "out"
+side = "right"
+label = "VGA out"
+
+[[ports]]
+id = "usb-1"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 1"
+
+[[ports]]
+id = "usb-2"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 2"
+
+[[ports]]
+id = "power-a"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in A"
+
+[[ports]]
+id = "power-b"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in B"

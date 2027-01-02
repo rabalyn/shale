@@ -253,7 +253,7 @@ fn step(ui: &mut Ui, d: &mut SignInDialog, view: View, acts: &mut Vec<Act>) {
             theme::paragraph(ui, "Continue in your browser. Shale opened the sign-in page and waits for the answer here.");
         }
         View::Code { code, hint } => {
-            ui.label(egui::RichText::new(code).monospace().size(28.0));
+            ui.label(egui::RichText::new(code).monospace().size(theme::title_size()));
             if let Some(h) = hint {
                 theme::hint(ui, h);
             }

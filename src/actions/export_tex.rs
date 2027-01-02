@@ -4,10 +4,13 @@
 //! dialog's (`sets::compile_with_set`) through the LaTeX add-on (EXT-267); without it the command says what is missing and exits 1 (EXT-275).
 
 use super::{Ctx, Failure};
+use crate::fonts::resolve::Values;
 use crate::pdf::export::ExportOptions;
+use crate::pdf::export_fonts::ask_now;
 use crate::pdf::tex::compile::Options;
 use crate::pdf::tex::dialog::{note_choice, TexExport};
 use crate::pdf::tex::engine;
+use crate::pdf::tex::fonts::FontInput;
 use crate::pdf::tex::sets::compile_with_set;
 use crate::pdf::tex::thesis::Choices;
 use crate::pdf::tex::{book, writer};
@@ -60,11 +63,11 @@ fn top_note(file: &Path) -> String {
 
 /// Export the note or the folder `rel` of the vault at `root` through LaTeX. `text` is the note's text (a folder: none, its top
 /// note is read from the plan).
-pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images: bool, template: Option<&str>) -> Result<Made, Failure> {
+pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images: bool, notices: bool, template: Option<&str>) -> Result<Made, Failure> {
     let addon = latex_addon(ctx)?;
     let detection = engine::detect(ctx.env.tex_data.as_deref(), ctx.env.tex_path.as_deref());
     let engine = detection.selected(ctx.env.config.tex.engine).map_err(|why| Failure::failed(format!("No TeX can be used for --engine latex: {why}")))?.clone();
-    let vault = Vault::open(root).map_err(|e| Failure::failed(format!("Could not read the vault: {e}")))?;
+    let vault = Vault::open_existing(root).map_err(|e| Failure::failed(format!("Could not read the vault: {e}")))?;
     let settings = crate::vault_state::VaultData::load(root).0.settings;
     // no window gives the colours of the people here (PPL-019)
     crate::people::colour::export::use_vault(&vault);
@@ -98,10 +101,17 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
         tex.current_set().ok_or_else(|| Failure::failed("This vault has no LaTeX template set: import one in Settings → Add-ons → LaTeX"))?,
         tex.current_kind().ok_or_else(|| Failure::failed("The template set has no kind of document that can be used here"))?,
     );
-    let opts = ExportOptions { web_images, thesis: Choices { default_bibliography: settings.bibliography.clone(), ..Default::default() }, ..ExportOptions::for_note() }.with_toc_break_property(text).with_include_books_property(text);
+    let thesis = Choices { default_bibliography: settings.bibliography.clone(), ..Default::default() };
+    let base = ExportOptions { web_images, notices, thesis, numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::note(super::export::shape_makers(ctx, root)) };
+    // as the dialog starts (CLI-021): a note's `print-*` properties; a book takes the break after the contents from its top note
+    let opts = if plan.is_some() { base.with_toc_break_property(text) } else { base.with_note_properties(text) };
+    let opts = opts.with_include_books_property(text);
+    // the fonts of the note or the top note and of the vault's settings, as the window gives them to the writer (TEX-059)
+    let asked = ask_now(root, &Values::of_note(text), Values::of_settings(&settings));
+    let fonts = FontInput { catalogue: asked.catalogue, vault: asked.vault };
     let doc = match &plan {
-        Some(plan) => book::write_book(&book::BookRequest { vault: &vault, plan, opts: &opts, set, kind, fields: &tex.values, fonts: None })?,
-        None => writer::write(&writer::Request { vault: &vault, rel, text, opts: &opts, set, kind, fields: &tex.values, fonts: None })?,
+        Some(plan) => book::write_book(&book::BookRequest { vault: &vault, plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?,
+        None => writer::write(&writer::Request { vault: &vault, rel, text, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?,
     };
     let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let compiler = addon.compiler(&engine).map_err(|why| Failure::failed(format!("the LaTeX add-on could not be started: {why}")))?;

@@ -181,7 +181,7 @@ fn decl() -> StorageDecl {
 
 /// The next verdicts of the guard, waited for with a deadline that only guards against a hang.
 fn next(guard: &Guard, woken: &std::sync::mpsc::Receiver<()>) -> Vec<Verdict> {
-    woken.recv_timeout(Duration::from_secs(60)).expect("the watcher says something");
+    woken.recv_timeout(test_dir::HANG_GUARD).expect("the watcher says something");
     guard.take()
 }
 

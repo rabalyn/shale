@@ -1,0 +1,14 @@
+# Collective commits that are left out of the lines per feature (DEV-245): their work is in the history a second time as
+# single commits.
+
+[[repeat]]
+commit = "67f6a5237ef11ae6431e915d23f2a81cd56f5a7e"
+why = "Forge sync, search and Follow (#1336) as one commit for the trial; the branch's own commits were merged a day later."
+
+[[repeat]]
+commit = "f2dc40a918bb4f33db31076fa011a03582921c5b"
+why = "The draw.io branch (#1354) as one commit; its own commits were merged a day later."
+
+[[repeat]]
+commit = "e52f15b80df2e2a3544d6124268ec1ce15818ce5"
+why = "Element Links of a plugin drawing (#1655) as one commit; its two own commits were merged later."

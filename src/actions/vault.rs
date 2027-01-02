@@ -55,7 +55,7 @@ pub fn check(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
 /// its proposed name or the next free one (as the window's "Rename all" does). Ends 3 when a name could
 /// not be fixed (no name fits, or the rename failed).
 fn rename_all(ctx: &Ctx, vault: &Path, findings: &[Finding], tree: &crate::git::TreeGuard) -> Result<Outcome, Failure> {
-    let mut v = crate::vault::Vault::open(vault).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault.display())))?;
+    let mut v = crate::vault::Vault::open_existing(vault).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault.display())))?;
     let mut todo: Vec<&Finding> = findings.iter().collect();
     todo.sort_by_key(|f| std::cmp::Reverse(f.rel.components().count()));
     let (mut text, mut renamed, mut failed, mut links) = (String::new(), Vec::new(), Vec::new(), 0);

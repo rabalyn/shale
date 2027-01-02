@@ -6,6 +6,7 @@
 
 use super::{AddonUi, What};
 use crate::app::ShaleApp;
+use crate::clickable::ComboBoxPointer;
 use crate::extension::services::actions::{self, FieldType, Form, FormField};
 use crate::extension::services::index::ItemRef;
 use crate::extension::services::panels::COMPOSE_ACTION;
@@ -59,7 +60,7 @@ fn field(ui: &mut Ui, salt: &str, f: &FormField, values: &mut Map<String, Value>
             let current = values.get(&f.id).and_then(Value::as_str).unwrap_or("").to_string();
             ui.horizontal(|ui| {
                 ui.label(&label);
-                egui::ComboBox::from_id_salt((salt, &f.id)).selected_text(if current.is_empty() { "Choose".to_string() } else { current.clone() }).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt((salt, &f.id)).selected_text(if current.is_empty() { "Choose".to_string() } else { current.clone() }).show_pointer(ui, |ui| {
                     for o in options {
                         if ui.selectable_label(current == *o, o).clicked() {
                             values.insert(f.id.clone(), json!(o));

@@ -5,14 +5,15 @@
 //! is trusted to the helper: ADDON-003, VAULT-026), names the media (the media folder as it is set, `-` for `:`, ` 2`, ` 3` on a clash,
 //! never replaced), and builds the text of every note. It writes nothing; it reads a file of the vault only to prove a copy of a media file that is
 //! linked instead of written (IMP-101). [`write`] puts the notes and files into a hidden folder
-//! of the vault (`.shale/import-stage/`), renames the folder of the notes into place and then each media file, removes what it put in
-//! place when a step fails, and removes the staging folder in every case.
+//! of the vault (`.shale/import-stage/`), renames the folder of the notes into place and then each media file, takes back what it put in
+//! place when a step fails (only what nobody changed since, [`crate::media::take_back`]), and removes the staging folder in every case.
 
 use super::inert::inert_text;
 use super::refs::{resolve, MediaTarget, Targets};
 use super::run::Collected;
 use crate::fsutil::{portable_name, portable_problems, MADE_NAME_MAX};
 use crate::media::dedup::Reuse;
+use crate::media::take_back::{self, Put};
 use crate::remote_text::plain_name;
 use crate::vault::rel_to_string;
 use shale_source_protocol::{ImporterSummary, Property, PropertyValue};
@@ -193,7 +194,7 @@ pub fn plan(c: &Collected, vault_root: &Path, folder: &Path, reuse: &Reuse) -> R
 
 /// Write the planned import into the vault at `vault_root`: the notes into the import folder, the media files into the media folder. It is
 /// all or nothing: everything is first written into a hidden folder of the vault, then renamed into place; when a step fails, what was
-/// already put in place is removed again. A name that exists is never replaced. The caller holds the exclusive vault lock (CLI-013).
+/// already put in place is taken back; what another program changed or added there meanwhile stays and is named. A name that exists is never replaced. The caller holds the exclusive vault lock (CLI-013).
 pub fn write(plan: &Plan, vault_root: &Path) -> Result<(), String> {
     let stage = stage_folder(vault_root)?;
     let result = write_staged(plan, vault_root, &stage);
@@ -205,12 +206,18 @@ pub fn write(plan: &Plan, vault_root: &Path) -> Result<(), String> {
     result
 }
 
+#[cfg(test)]
+thread_local! {
+    /// run once after everything is staged and before anything is put in place
+    pub(super) static BEFORE_PLACE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
 fn stage_folder(vault_root: &Path) -> Result<PathBuf, String> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let base = vault_root.join(".shale").join("import-stage");
     // a link at `.shale` or in the media folders below leads out of the vault: nothing is made or placed behind it (SEC-047)
-    crate::vault::write_path(vault_root, &base).map_err(|e| format!("{} could not be made ({e})", base.display()))?;
-    std::fs::create_dir_all(&base).map_err(|e| format!("{} could not be made ({e})", base.display()))?;
+    crate::vault::write_path(vault_root, &base).map_err(|e| format!("{} could not be made ({e}); nothing was imported", base.display()))?;
+    crate::fsutil::make_dirs_in(vault_root, &base).map_err(|e| format!("{} could not be made ({e})", base.display()))?;
     for _ in 0..1000 {
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
@@ -238,47 +245,66 @@ fn stage_media(m: &PlannedMedia, to: &Path) -> Result<(), String> {
 fn write_staged(plan: &Plan, vault_root: &Path, stage: &Path) -> Result<(), String> {
     let folder_rel = rel_to_string(&plan.folder);
     let notes_stage = stage.join("notes");
-    std::fs::create_dir_all(&notes_stage).map_err(|e| format!("{} could not be made ({e})", notes_stage.display()))?;
+    crate::fsutil::make_dirs_in(vault_root, &notes_stage).map_err(|e| format!("{} could not be made ({e})", notes_stage.display()))?;
     for n in &plan.notes {
         let below = n.rel.strip_prefix(&format!("{folder_rel}/")).ok_or("a note outside the import folder")?;
         let to = notes_stage.join(Path::new(below));
         if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{} could not be made ({e})", parent.display()))?;
+            crate::fsutil::make_dirs_in(vault_root, parent).map_err(|e| format!("{} could not be made ({e})", parent.display()))?;
         }
         // a note that holds a NUL is never written (#1487)
         crate::vault::check_note_text(&n.text).map_err(|e| format!("{} could not be written ({e})", to.display()))?;
         crate::fsutil::create_new(&to, n.text.as_bytes()).map_err(|e| format!("{} could not be written ({e})", to.display()))?;
     }
     let media_stage = stage.join("media");
-    std::fs::create_dir_all(&media_stage).map_err(|e| format!("{} could not be made ({e})", media_stage.display()))?;
+    crate::fsutil::make_dirs_in(vault_root, &media_stage).map_err(|e| format!("{} could not be made ({e})", media_stage.display()))?;
     for (i, m) in plan.media.iter().enumerate() {
         stage_media(m, &media_stage.join(i.to_string()))?;
     }
+    #[cfg(test)]
+    if let Some(meanwhile) = BEFORE_PLACE.take() {
+        meanwhile(vault_root);
+    }
     // in place: the folder of the notes first, then each media file; a failure removes what was put in place
     let dest = vault_root.join(&plan.folder);
-    crate::vault::write_path(vault_root, &dest).map_err(|e| format!("the folder “{folder_rel}” could not be made ({e})"))?;
+    // (looked at again right before the notes are put in place: the vault may have gone during the run, DATA-050)
+    crate::vault::write_path(vault_root, &dest).map_err(|e| format!("the folder “{folder_rel}” could not be made ({e}); nothing was imported"))?;
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{} could not be made ({e})", parent.display()))?;
+        crate::fsutil::make_dirs_in(vault_root, parent).map_err(|e| format!("{} could not be made ({e})", parent.display()))?;
     }
     crate::fsutil::rename_noreplace(&notes_stage, &dest).map_err(|e| format!("the folder “{folder_rel}” could not be made ({e})"))?;
-    let mut placed: Vec<PathBuf> = Vec::new();
+    let mut placed: Vec<Put> = Vec::new();
     for (i, m) in plan.media.iter().enumerate() {
         let to = vault_root.join(Path::new(&m.rel));
-        let moved = crate::vault::write_path(vault_root, &to).map(|_| ()).and_then(|()| to.parent().map_or(Ok(()), std::fs::create_dir_all)).and_then(|()| crate::fsutil::rename_noreplace(&media_stage.join(i.to_string()), &to));
+        let moved = crate::vault::write_path(vault_root, &to)
+            .map(|_| ())
+            .and_then(|()| to.parent().map_or(Ok(()), |d| crate::fsutil::make_dirs_in(vault_root, d)))
+            .and_then(|()| crate::fsutil::rename_noreplace(&media_stage.join(i.to_string()), &to));
         match moved {
             Ok(()) => {
                 // the file is listed in the index of the media, so the next import of these bytes links it (IMP-099)
                 crate::media::dedup::record(vault_root, Path::new(&m.rel));
-                placed.push(to);
+                placed.push(Put { path: to, size: m.size, sha256: m.sha256.clone() });
             }
             Err(e) => {
-                for p in placed {
-                    let _ = std::fs::remove_file(p);
-                }
-                let _ = std::fs::remove_dir_all(&dest);
-                return Err(format!("{} could not be placed ({e}); nothing was imported", m.rel));
+                let left = undo(plan, vault_root, placed);
+                return Err(format!("{} could not be placed ({e}); {}", m.rel, take_back::words(&left, "nothing was imported")));
             }
         }
     }
     Ok(())
+}
+
+/// Take the notes of the plan and the media in `placed` out of the vault again: only what nobody changed since, and the folders of the
+/// notes while they are empty (EXT-147). Returns what stays.
+fn undo(plan: &Plan, vault_root: &Path, placed: Vec<Put>) -> Vec<String> {
+    let dest = vault_root.join(&plan.folder);
+    let mut files = placed;
+    let mut folders = std::collections::BTreeSet::from([dest.clone()]);
+    for n in &plan.notes {
+        let path = vault_root.join(Path::new(&n.rel));
+        folders.extend(path.ancestors().skip(1).take_while(|d| d.starts_with(&dest)).map(Path::to_path_buf));
+        files.push(Put::of_bytes(path, n.text.as_bytes()));
+    }
+    take_back::take_back(vault_root, &files, &folders.into_iter().collect::<Vec<_>>())
 }

@@ -1,0 +1,100 @@
+format = 1
+name = "XTP CP 4o 4K"
+title = "XTP matrix output board"
+description = "Four twisted-pair XTP outputs."
+role = "board"
+way = "between"
+keywords = ["xtp", "board"]
+source = "XTP II systems brochure rev. G6 (article number, connectors)"
+fits = "xtp-ii-output-board"
+
+[[variants]]
+article = "70-943-31"
+
+[[ports]]
+id = "xtp-out-1"
+kind = "xtp"
+dir = "out"
+side = "right"
+label = "XTP out 1"
+
+[[ports]]
+id = "lan-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 1"
+
+[[ports]]
+id = "rs232-ir-1"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 1 over XTP"
+modes = ["ir"]
+
+[[ports]]
+id = "xtp-out-2"
+kind = "xtp"
+dir = "out"
+side = "right"
+label = "XTP out 2"
+
+[[ports]]
+id = "lan-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 2"
+
+[[ports]]
+id = "rs232-ir-2"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 2 over XTP"
+modes = ["ir"]
+
+[[ports]]
+id = "xtp-out-3"
+kind = "xtp"
+dir = "out"
+side = "right"
+label = "XTP out 3"
+
+[[ports]]
+id = "lan-3"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 3"
+
+[[ports]]
+id = "rs232-ir-3"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 3 over XTP"
+modes = ["ir"]
+
+[[ports]]
+id = "xtp-out-4"
+kind = "xtp"
+dir = "out"
+side = "right"
+label = "XTP out 4"
+
+[[ports]]
+id = "lan-4"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 4"
+
+[[ports]]
+id = "rs232-ir-4"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 4 over XTP"
+modes = ["ir"]

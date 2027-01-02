@@ -6,6 +6,7 @@
 use super::api;
 use super::provider::{Kind, Server};
 use super::ssh;
+pub(crate) use crate::git::tests::shale_binary;
 use crate::git::{credentials, Git};
 use crate::http_curl::{self, Account};
 use crate::secret::Secret;
@@ -84,17 +85,6 @@ impl Instance {
 
 pub(crate) fn server() -> Server {
     Instance::plain().server()
-}
-
-/// The Shale executable that cargo built for the tests: a bin target is built in a folder above the
-/// test binary (`target/debug/shale`); `SHALE_ENV_TESTS_BIN` names another.
-pub(crate) fn shale_binary() -> PathBuf {
-    if let Some(p) = std::env::var_os("SHALE_ENV_TESTS_BIN") {
-        return PathBuf::from(p);
-    }
-    let exe = std::env::current_exe().unwrap();
-    let name = if cfg!(windows) { "shale.exe" } else { "shale" };
-    exe.ancestors().skip(1).map(|d| d.join(name)).find(|c| c.is_file() && *c != exe).unwrap_or_else(|| panic!("the shale executable is not built above {} (cargo test builds it)", exe.display()))
 }
 
 pub(crate) fn unique(prefix: &str) -> String {

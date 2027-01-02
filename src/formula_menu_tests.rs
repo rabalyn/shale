@@ -751,3 +751,46 @@ fn edit_151_the_picture_survives_the_real_clipboard_pixel_for_pixel() {
         assert!(got.bytes.as_ref() == img.rgba.as_slice(), "{tex}: the pixels, RGBA with straight alpha");
     }
 }
+
+// ---------------------------------------------------------------- by keyboard
+
+impl W {
+    fn tap(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        self.hl.tap(&mut self.app, key, modifiers);
+    }
+}
+
+// spec: UX-003, EDIT-151
+#[test]
+fn ux_002_the_menu_of_the_formula_at_the_cursor_opens_and_closes_by_keyboard() {
+    let mut w = W::new("by-key-editor", "a $x^2$ b\n", false);
+    let at = glyph_at(&mut w, " b", 'b');
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.tap(egui::Key::Home, egui::Modifiers::NONE);
+    for _ in 0..3 {
+        w.tap(egui::Key::ArrowRight, egui::Modifiers::NONE);
+    }
+    for round in 0..2 {
+        w.tap(egui::Key::F10, egui::Modifiers::SHIFT);
+        assert!(formula_menu::is_open(w.hl.ctx()), "the menu is open (round {round}: the keyboard came back to the text)");
+        assert_eq!(w.hl.focused_label(&mut w.app), formula_menu::COPY_TEXT);
+        w.tap(egui::Key::Escape, egui::Modifiers::NONE);
+        assert!(!formula_menu::is_open(w.hl.ctx()));
+    }
+}
+
+// spec: UX-003, EDIT-151
+#[test]
+fn ux_002_the_menu_of_a_formula_of_the_reading_view_opens_by_keyboard() {
+    let mut w = W::new("by-key-reading", "$$x^2$$\n", true);
+    // (the side bars come first: the icons, the rows of the file list with their actions and the panels are over 100 stops)
+    for _ in 0..300 {
+        w.tap(egui::Key::Tab, egui::Modifiers::NONE);
+        w.tap(egui::Key::F10, egui::Modifiers::SHIFT);
+        if formula_menu::is_open(w.hl.ctx()) {
+            break;
+        }
+    }
+    assert!(formula_menu::is_open(w.hl.ctx()), "a formula reached with Tab has its menu");
+    assert_eq!(w.hl.focused_label(&mut w.app), formula_menu::COPY_TEXT);
+}

@@ -286,7 +286,8 @@ fn edit_123_a_name_that_is_no_file_of_the_vault_is_a_message_and_no_bibliography
 
 /// Tick until the reads of `bibs` are over.
 fn finish(bibs: &mut Bibliographies, vault: &Vault, busy: &Busy, wanted: &[&Path]) {
-    for _ in 0..1000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         bibs.tick(vault, busy, wanted, &|| {});
         if !bibs.running() {
             return;

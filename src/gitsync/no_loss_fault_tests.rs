@@ -146,7 +146,8 @@ fn a_copy_of_an_ignored_file_that_cannot_be_written_stops_the_sync_before_the_me
     write(&b, ".gitignore", "/Adressbuch/\n");
     write(&b, "Adressbuch/Max.md", "b's own Max\n");
     write(&b, "Own.md", "own\n");
-    // (write 0 is the note of the tip the sync started from, write 1 that note moved on, write 2 the copy)
+    // (the first sync of a vault also notes its drives: that write is made before. Write 0 is the note of the tip the sync started from, write 1 that note moved on, write 2 the copy)
+    crate::git::drives::note(&env.git, &b).unwrap();
     let armed = fault::arm(Step::OpenTemp, 2, Fault::Error);
     let e = env.try_sync(&b).unwrap_err();
     assert!(fault::seen().contains(&Step::OpenTemp));
@@ -200,6 +201,79 @@ fn whichever_write_of_a_merge_with_a_conflict_fails_the_merge_is_undone_or_never
         assert_no_markers(&b);
     }
     assert!(never_started && undone, "both kinds of failure were met: a merge that never started ({never_started}) and one that was undone ({undone})");
+}
+
+/// What a sync that stopped before its merge must not have changed: the files, the index, the branches and other positions, and where HEAD is.
+fn state_of(env: &Env, vault: &Path) -> [String; 5] {
+    let asked: [&[&str]; 4] = [&["status", "--porcelain", "-uall"], &["ls-files", "-s"], &["for-each-ref"], &["rev-parse", "HEAD"]];
+    let [status, index, positions, at] = asked.map(|args| env.git(vault, args));
+    [read(vault, "Note.md"), status, index, positions, at]
+}
+
+/// The merge of a sync is done and whole: what the other device sent and the own commit `ours` are both there, and nothing is left open.
+fn assert_merged(env: &Env, vault: &Path, ours: &str, theirs: &str, when: &str) {
+    assert_eq!((read(vault, "Note.md"), read(vault, "Own.md")), ("one\ntwo by a\n".to_string(), "mine\n".to_string()), "{when}");
+    assert_eq!(env.git(vault, &["status", "--porcelain", "-uall"]), "", "{when}");
+    assert!(!merge_going(vault), "{when}");
+    assert_eq!(env.git(vault, &["rev-parse", "refs/remotes/origin/main"]), theirs, "{when}");
+    let held = env.git(vault, &["rev-list", "HEAD"]);
+    assert!(held.contains(ours) && held.contains(theirs), "{when}: {held}");
+}
+
+// A sync makes a folder for its fetch and, after the merge, one for its push: a write that fails in the first leaves the vault as it was, one in
+// the second leaves the whole merge, and nothing in between.
+// spec: SYNC-251, SYNC-128
+#[test]
+fn sync_251_a_write_that_fails_in_the_folder_of_a_transfer_stops_the_sync_before_or_after_its_merge_and_the_next_one_works() {
+    let (mut failed, mut ended) = (std::collections::BTreeSet::new(), false);
+    for skip in 0..64 {
+        let env = Env::new(&format!("fault-transfer-{skip}"));
+        let remote = env.bare();
+        let a = env.vault("a", &remote);
+        write(&a, "Note.md", "one\n");
+        env.sync(&a);
+        let b = env.vault("b", &remote);
+        env.sync(&b);
+        write(&a, "Note.md", "one\ntwo by a\n");
+        env.sync(&a);
+        // a commit of this device that was not sent yet
+        write(&b, "Own.md", "mine\n");
+        env.git(&b, &["add", "Own.md"]);
+        env.git(&b, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "by hand"]);
+        let (ours, theirs) = (head(&env, &b), head(&env, &a));
+        // (an object with a second name outside the folder is copied for the transfer, which only Windows needs)
+        write(&b, ".git/an-object", "lent\n");
+        let id = env.git(&b, &["hash-object", "-w", ".git/an-object"]);
+        fs::hard_link(b.join(".git/objects").join(&id[..2]).join(&id[2..]), env.root.join("second-name")).unwrap();
+        let before = state_of(&env, &b);
+
+        let armed = fault::arm_everywhere(Step::OpenTemp, skip, Fault::Error);
+        let result = env.try_sync(&b);
+        let writes = fault::seen().iter().filter(|s| **s == Step::OpenTemp).count();
+        drop(armed);
+        if let Some(why) = result.err().filter(|e| e.contains("the transfer repository could not be made")) {
+            let merged = state_of(&env, &b) != before;
+            if merged {
+                assert_merged(&env, &b, &ours, &theirs, &format!("write {skip}: {why}"));
+            }
+            let why = why.replace('\\', "/");
+            let name = ["/r/HEAD", "/r/config", "/r/packed-refs", "/r/objects/info/alternates"].into_iter().find(|n| why.contains(n));
+            failed.insert((merged, name.unwrap_or("a lent object")));
+        }
+        env.sync(&b);
+        assert_merged(&env, &b, &ours, &head(&env, &b), &format!("write {skip}: the next sync works"));
+        if writes <= skip {
+            ended = true;
+            break;
+        }
+    }
+    assert!(ended, "every write of the sync was tried");
+    let mut names = vec!["/r/HEAD", "/r/config", "/r/packed-refs", "/r/objects/info/alternates"];
+    if cfg!(windows) {
+        names.push("a lent object");
+    }
+    let expected: std::collections::BTreeSet<_> = [false, true].into_iter().flat_map(|merged| names.iter().map(move |n| (merged, *n))).collect();
+    assert_eq!(failed, expected, "each write failed once before the merge and once after it");
 }
 
 // spec: SYNC-128, SYNC-121

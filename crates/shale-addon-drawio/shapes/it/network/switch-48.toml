@@ -1,0 +1,350 @@
+format = 1
+name = "Switch, 48 ports"
+description = "Network switch with 48 ports."
+role = "switch"
+keywords = ["network"]
+source = "General shape, not a product"
+body = "rack-1u"
+
+[[ports]]
+id = "port-1"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 1"
+
+[[ports]]
+id = "port-2"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 2"
+
+[[ports]]
+id = "port-3"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 3"
+
+[[ports]]
+id = "port-4"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 4"
+
+[[ports]]
+id = "port-5"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 5"
+
+[[ports]]
+id = "port-6"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 6"
+
+[[ports]]
+id = "port-7"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 7"
+
+[[ports]]
+id = "port-8"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 8"
+
+[[ports]]
+id = "port-9"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 9"
+
+[[ports]]
+id = "port-10"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 10"
+
+[[ports]]
+id = "port-11"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 11"
+
+[[ports]]
+id = "port-12"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 12"
+
+[[ports]]
+id = "port-13"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 13"
+
+[[ports]]
+id = "port-14"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 14"
+
+[[ports]]
+id = "port-15"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 15"
+
+[[ports]]
+id = "port-16"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 16"
+
+[[ports]]
+id = "port-17"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 17"
+
+[[ports]]
+id = "port-18"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 18"
+
+[[ports]]
+id = "port-19"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 19"
+
+[[ports]]
+id = "port-20"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 20"
+
+[[ports]]
+id = "port-21"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 21"
+
+[[ports]]
+id = "port-22"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 22"
+
+[[ports]]
+id = "port-23"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 23"
+
+[[ports]]
+id = "port-24"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 24"
+
+[[ports]]
+id = "port-25"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 25"
+
+[[ports]]
+id = "port-26"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 26"
+
+[[ports]]
+id = "port-27"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 27"
+
+[[ports]]
+id = "port-28"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 28"
+
+[[ports]]
+id = "port-29"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 29"
+
+[[ports]]
+id = "port-30"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 30"
+
+[[ports]]
+id = "port-31"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 31"
+
+[[ports]]
+id = "port-32"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 32"
+
+[[ports]]
+id = "port-33"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 33"
+
+[[ports]]
+id = "port-34"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 34"
+
+[[ports]]
+id = "port-35"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 35"
+
+[[ports]]
+id = "port-36"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 36"
+
+[[ports]]
+id = "port-37"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 37"
+
+[[ports]]
+id = "port-38"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 38"
+
+[[ports]]
+id = "port-39"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 39"
+
+[[ports]]
+id = "port-40"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 40"
+
+[[ports]]
+id = "port-41"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 41"
+
+[[ports]]
+id = "port-42"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 42"
+
+[[ports]]
+id = "port-43"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 43"
+
+[[ports]]
+id = "port-44"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 44"
+
+[[ports]]
+id = "port-45"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 45"
+
+[[ports]]
+id = "port-46"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 46"
+
+[[ports]]
+id = "port-47"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 47"
+
+[[ports]]
+id = "port-48"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 48"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "left"
+label = "Mains in"

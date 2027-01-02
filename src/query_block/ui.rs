@@ -8,7 +8,7 @@ use super::view::{self, Options};
 use super::Block;
 use crate::link_preview::{report_click, report_hover, Hover, Target};
 use eframe::egui::{self, Rect, Ui};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -31,15 +31,46 @@ pub struct Outcome {
     pub entries: usize,
 }
 
-fn folded_id(host: &Path, block: &Block) -> egui::Id {
-    egui::Id::unique("query-block-folded").with((host, block.lines.start))
+/// The folded notes of every block while the window runs (QUERY-049): the file the block is in, then
+/// the block's first line. One value, so that a rename or a move can take it along (QUERY-055).
+#[derive(Clone, Default)]
+struct Folds(HashMap<PathBuf, HashMap<usize, Arc<HashSet<PathBuf>>>>);
+
+impl Folds {
+    /// What moved takes its new path: the folded notes, then the files the blocks are in. An entry
+    /// already kept at the new path of a file is replaced.
+    fn moved(&mut self, remap: impl Fn(&Path) -> Option<PathBuf>) {
+        for folded in self.0.values_mut().flat_map(HashMap::values_mut) {
+            if folded.iter().any(|p| remap(p).is_some()) {
+                *folded = Arc::new(folded.iter().map(|p| remap(p).unwrap_or_else(|| p.clone())).collect());
+            }
+        }
+        let at: Vec<(PathBuf, PathBuf)> = self.0.keys().filter_map(|host| Some((host.clone(), remap(host)?))).collect();
+        let taken: Vec<_> = at.into_iter().filter_map(|(from, to)| Some((to, self.0.remove(&from)?))).collect();
+        self.0.extend(taken);
+    }
+}
+
+fn folds_id() -> egui::Id {
+    egui::Id::unique("query-block-folded")
+}
+
+/// Change the folded notes of the blocks.
+fn change_folds(ctx: &egui::Context, change: impl FnOnce(&mut Folds)) {
+    ctx.data_mut(|d| change(Arc::make_mut(d.get_temp_mut_or_default::<Arc<Folds>>(folds_id()))));
+}
+
+/// The folds follow a rename or a move (QUERY-055); `remap` must not use `ctx`.
+pub fn moved(ctx: &egui::Context, remap: impl Fn(&Path) -> Option<PathBuf>) {
+    change_folds(ctx, |folds| folds.moved(remap));
 }
 
 impl Look {
     /// What a view draws of the block of the note `host`: what it shows now and which notes' lines
     /// are folded away (QUERY-049; kept while the window runs, not in the note).
     pub fn of(ctx: &egui::Context, host: &Path, block: &Block, base: f32) -> Look {
-        let folded = ctx.data(|d| d.get_temp::<Arc<HashSet<PathBuf>>>(folded_id(host, block))).unwrap_or_default();
+        let folds = ctx.data(|d| d.get_temp::<Arc<Folds>>(folds_id()));
+        let folded = folds.and_then(|f| f.0.get(host)?.get(&block.lines.start).cloned()).unwrap_or_default();
         Look { shown: shown(ctx, host, block), base, folded }
     }
 }
@@ -78,7 +109,9 @@ pub fn draw(ui: &mut Ui, host: &Path, block: &Block, look: &Look, selected: Opti
         if !folded.remove(&rel) {
             folded.insert(rel);
         }
-        ui.ctx().data_mut(|d| d.insert_temp(folded_id(host, block), Arc::new(folded)));
+        change_folds(ui.ctx(), |folds| {
+            folds.0.entry(host.to_path_buf()).or_default().insert(block.lines.start, Arc::new(folded));
+        });
         ui.ctx().request_repaint();
     }
     out

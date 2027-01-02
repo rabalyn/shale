@@ -519,7 +519,7 @@ mod tests {
 
     fn run_check(app: &mut ShaleApp) -> Vec<Finding> {
         app.start_vault_check();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
         while app.vault_check.poll() {
             assert!(std::time::Instant::now() < deadline, "the check did not finish");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -563,7 +563,7 @@ mod tests {
         assert!(report.starts_with("Renamed 3 files and folders, updated links in "), "{report}");
         assert!(app.toasts.iter().any(|(t, _)| *t == report));
         // checked again in the background: nothing is left
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
         while app.vault_check.poll() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));

@@ -448,6 +448,8 @@ enum Event {
     },
     /// The mail to answer or forward has been read.
     ReplyMail {
+        /// The number of the reply key that asked ([`MailView::wait_for_answer`]).
+        no: u64,
         kind: Kind,
         msg: Box<MessageSummary>,
         result: Result<Box<(Mail, Option<CryptoStandard>)>, String>,
@@ -483,7 +485,7 @@ pub struct MailView {
     pub opts: SyncOptions,
     tx: Sender<Event>,
     rx: Receiver<Event>,
-    ctx: Option<egui::Context>,
+    pub(crate) ctx: Option<egui::Context>,
     /// The registry of running work (JOB-003): the app hands over its own, so the check of the index is listed in the indicator (JOB-015).
     pub busy: Busy,
     reader: Option<Reader>,
@@ -613,6 +615,12 @@ pub struct MailView {
     pub pane: Pane,
     /// The keyboard is in the left sidebar: the mail keys wait and no pane is marked.
     pub away: bool,
+    /// Test aid: holds the read for an answer back.
+    #[cfg(test)]
+    pub(crate) read_gate: Option<crate::mail::answering::ReadGate>,
+    /// Test aid: how many reads for an answer have come back.
+    #[cfg(test)]
+    pub(crate) reads_back: u64,
     /// A dialog of the app is open (set by `show`).
     pub(crate) dialog: bool,
     /// Pending scroll of the message pane in points (j / k there).
@@ -816,6 +824,10 @@ impl MailView {
             att_save: false,
             media: crate::media::MediaPlayer::default(),
             att_audio: None,
+            #[cfg(test)]
+            read_gate: None,
+            #[cfg(test)]
+            reads_back: 0,
         }
     }
 
@@ -1304,10 +1316,7 @@ impl MailView {
                     Err(e) => self.problems.push(format!("Sending failed inside Shale: {e}")),
                 }
             }
-            Event::ReplyMail { kind, msg, result } => match result {
-                Ok(read) => self.open_answer(cfg, kind, &msg, &read.0, read.1),
-                Err(e) => self.problems.push(format!("The mail could not be read for the answer: {e}")),
-            },
+            Event::ReplyMail { no, kind, msg, result } => self.answer_read(cfg, no, kind, &msg, result),
             Event::Tested { account, result } => {
                 self.tests.insert(
                     account,
@@ -2703,11 +2712,24 @@ impl MailView {
             return;
         }
         let m = Box::new(msg.clone());
-        self.spawn(move || store.read_mail(&msg).map(|mail| Box::new((mail, store.decrypted_with(&msg)))).map_err(|e| e.0), move |r| Event::ReplyMail { kind, msg: m, result: flatten(r) });
+        let no = self.wait_for_answer();
+        #[cfg(test)]
+        let gate = self.read_gate.clone();
+        let read = move || {
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                let said = gate.lock().ok().map(|g| g.recv_timeout(Duration::from_secs(30)));
+                if let Some(Ok(Err(e))) = said {
+                    return Err(e);
+                }
+            }
+            store.read_mail(&msg).map(|mail| Box::new((mail, store.decrypted_with(&msg)))).map_err(|e| e.0)
+        };
+        self.spawn(read, move |r| Event::ReplyMail { no, kind, msg: m, result: flatten(r) });
     }
 
-    fn open_answer(&mut self, cfg: &Config, kind: Kind, msg: &MessageSummary, mail: &Mail, encrypted_with: Option<CryptoStandard>) {
-        let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == msg.account) else { return };
+    pub(crate) fn open_answer(&mut self, cfg: &Config, kind: Kind, msg: &MessageSummary, mail: &Mail, encrypted_with: Option<CryptoStandard>) -> bool {
+        let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == msg.account) else { return false };
         let (name, addr) = send::sender_of(a);
         let mut d = send::with_crypto_defaults(compose::answer(kind, mail, &a.id, &name, &addr, &a.signature), a);
         // an answer to a mail that was encrypted starts encrypted (SEC-043); sending it plain is asked about
@@ -2718,7 +2740,7 @@ impl MailView {
                 d.encrypt = true;
             }
         }
-        self.open_compose(Compose::new(d), if kind == Kind::Forward { Field::To } else { Field::Body });
+        self.open_compose(Compose::new(d), if kind == Kind::Forward { Field::To } else { Field::Body })
     }
 
     /// Open a saved draft in a compose window.
@@ -3873,10 +3895,10 @@ mod tests {
         drop(held);
         v.open_store();
         assert!(matches!(v.store, StoreState::Opening));
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while v.ready_store().is_none() {
             v.tick(&cfg, false);
-            assert!(start.elapsed() < Duration::from_secs(30), "the store opens");
+            assert!(Instant::now() < end, "the store opens");
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(v.busy.info(&MAIL_INDEX).is_none(), "the view that sees the store ready finds no task");
@@ -3891,10 +3913,10 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         let mut v = MailView::new(file);
         v.open_store();
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !matches!(v.store, StoreState::Failed(_)) {
             v.tick(&Config::default(), false);
-            assert!(start.elapsed() < Duration::from_secs(30), "the open fails");
+            assert!(Instant::now() < end, "the open fails");
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(v.busy.info(&MAIL_INDEX).is_none());
@@ -3954,15 +3976,15 @@ mod tests {
         assert!(lines[0].contains("2 entries") && lines[0].contains("others were checked"), "{}", lines[0]);
     }
 
-    /// Tick a view until `done`, never more than 40 seconds.
+    /// Tick a view until `done`; a guard against a hang ends it.
     fn pump(v: &mut MailView, cfg: &Config, wanted: bool, what: &str, done: impl Fn(&MailView) -> bool) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             v.tick(cfg, wanted);
             if done(v) {
                 return;
             }
-            assert!(start.elapsed() < Duration::from_secs(40), "timed out waiting for: {what}");
+            assert!(Instant::now() < end, "timed out waiting for: {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

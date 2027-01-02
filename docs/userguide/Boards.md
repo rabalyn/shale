@@ -97,6 +97,9 @@ it is found by name, path and links only.
   **Open** shows the note in a tab, **×** or **Esc** closes the peek, and so does a **click anywhere outside it** (what you typed is saved). A click on another card closes it and opens that card's peek in one go. Dragging a card does not close it, and neither does a click in its menu. The lane settings stay open when you click outside them (they close with ✕ or Esc). With vim-style editing on, Esc first leaves insert
   mode, and **Space Space** ticks the task on the cursor's line.
 
+  Without the mouse: **F6** goes from the peek's text to its title and back. On the title the menu key makes the peek
+  wider, narrower, taller or lower, or closes it, and Tab reaches the priority, **Open** and **×**.
+
 ![[board-peek.webp]]
 
 # Moving cards

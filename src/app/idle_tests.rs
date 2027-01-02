@@ -15,6 +15,8 @@ pub(super) struct W {
     pub(super) hl: Headless,
     pub(super) dir: test_dir::TestDir,
     t: TestConfig,
+    /// Folders that the window writes into when it settles in `drop`: they go after it.
+    pub(super) kept: Vec<test_dir::TestDir>,
 }
 
 impl Drop for W {
@@ -50,7 +52,7 @@ impl W {
         app.persist_config = true;
         app.save_config();
         app.settings_file_baseline();
-        let mut w = W { app, hl, dir, t };
+        let mut w = W { app, hl, dir, t, kept: Vec::new() };
         if watched {
             w.watch_the_vault();
         }
@@ -141,7 +143,9 @@ fn perf_021_a_typed_note_is_saved_at_its_due_time_with_no_other_frame_than_the_o
     assert!(waits[0] <= crate::panel_settle::GAP, "{:?}", waits);
     let saved_at = waits[0] + waits[1];
     assert!(saved_at > Duration::from_millis(500) && saved_at <= Duration::from_millis(800), "{:?}", waits);
-    assert!(asked.frames <= 10, "{} frames in ten seconds: {:?}", asked.frames, asked.causes);
+    // the frames it asked for itself; the vault's watcher adds one for each batch of notices, and a busy machine cuts them into more
+    // batches (a poll every 0.3 s would be more than thirty of either)
+    assert!(asked.waits.len() < 10 && asked.frames <= 20, "{} frames in ten seconds, waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
     assert!(about(asked.next, SAFETY_EVERY.as_secs()), "nothing is due any more: {:?}", asked.next);
 }
 
@@ -328,11 +332,18 @@ fn perf_025_a_note_that_cannot_be_saved_is_tried_a_few_times_a_minute_and_saved_
     let (rel, _) = w.type_into_start_note("\nsaved late\n");
     // the file cannot be written into: the note is not editable on disk (a full disk, no permission and a refusal all keep it dirty)
     w.app.notes.get_mut(&rel).unwrap().unreadable = Some("test: cannot be written".into());
-    let asked = w.run(Duration::from_secs(60));
+    // a thread wakes the window at every wait, as a watcher or an ending job does on a slow machine (DEV-130)
+    let ctx = w.hl.ctx().clone();
+    let asked = w.hl.run_asked(&mut w.app, Duration::from_secs(60), move |_| ctx.request_repaint());
     let doc = &w.app.notes[&rel];
     assert!(doc.dirty && doc.save_error.is_some(), "still dirty, and says why");
     // 1 s, 2 s, 4 s, 8 s, 16 s and 30 s: about six tries and the frames of the other wakes, not one every 100 ms
-    assert!((4..=14).contains(&asked.frames), "{} frames in a minute: waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
+    // what the window asked for itself is counted: a wait of nothing and a frame for a wake of a thread are not its asking (as in `calm`;
+    // a loop of waits of nothing ends at the most frames `run_asked` allows)
+    // the break: count `asked.frames`
+    let own = asked.waits.iter().filter(|d| !d.is_zero()).count();
+    assert!(asked.frames >= asked.waits.len() + own, "the wakes ran frames of their own: {} frames, waits {:?}", asked.frames, asked.waits);
+    assert!((4..=14).contains(&own), "{own} waits asked for in a minute ({} frames): waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
     // the waits grow
     let longest = asked.waits.iter().max().copied().unwrap_or_default();
     assert!(longest >= Duration::from_secs(8), "{:?}", asked.waits);
@@ -477,7 +488,7 @@ fn perf_022_a_change_made_before_the_stamp_thread_has_run_is_not_lost() {
     let edited = std::fs::read_to_string(w.t.file()).unwrap().replace("toolbar_size = 110", "toolbar_size = 27");
     crate::config::write_private(&w.t.file(), edited.as_bytes()).unwrap();
     let picked = {
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while Instant::now() < end && w.app.cfg.toolbar_size != 27 {
             w.hl.frames(&mut w.app, 1);
             std::thread::sleep(Duration::from_millis(5));

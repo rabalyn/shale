@@ -4,6 +4,7 @@
 //! (`.shale/settings.json`, below `sinks.<add-on>.<sink>`); a secret goes to the keyring only and the page says whether the keyring holds one.
 
 use crate::app::ShaleApp;
+use crate::clickable::ComboBoxPointer;
 use crate::extension::sink::net;
 use crate::extension::sink::state::{key_of, Finished};
 use crate::i18n::tr_args;
@@ -73,13 +74,14 @@ impl ShaleApp {
         theme::hint(ui, "Off by default. Only the notes chosen below, with the files and pictures they show, are handed to the add-on; the rest of the vault never leaves this computer.");
         if mine.enabled {
             self.sink_fields_ui(ui, addon, decl, &mut mine);
-            self.sink_describe_ui(ui, addon, decl, &mine);
             if decl.choose == SinkChoose::All {
                 crate::clickable::pointer(ui.checkbox(&mut mine.all_confirmed, "Send every note of this vault to this add-on"));
             } else {
                 self.sink_rules_ui(ui, addon, decl, &mut mine);
             }
             self.sink_run_ui(ui, addon, decl, &mine);
+            // last: the lines come when the helper has answered, and nothing may move under the pointer then
+            self.sink_describe_ui(ui, addon, decl, &mine);
         } else {
             theme::hint(ui, "This sink is off for this vault: no note is pushed.");
         }
@@ -164,7 +166,7 @@ impl ShaleApp {
                             values.insert(name.to_string(), Value::String(text.clone()));
                         }
                     } else {
-                        egui::ComboBox::from_id_salt(("sink-field", name)).selected_text(if text.is_empty() { words[0].clone() } else { text.clone() }).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt(("sink-field", name)).selected_text(if text.is_empty() { words[0].clone() } else { text.clone() }).show_pointer(ui, |ui| {
                             for word in &words {
                                 if ui.selectable_label(text == *word, word).clicked() {
                                     values.insert(name.to_string(), Value::String(word.clone()));

@@ -5,6 +5,92 @@ language-name = English
 
 # Numbers: the separator between groups of three digits (LANG-011).
 number-group = ,
+number-decimal = .
+
+# Dates, the month and weekday names and the patterns they are put in (LANG-011).
+date-month-1 = January
+date-month-2 = February
+date-month-3 = March
+date-month-4 = April
+date-month-5 = May
+date-month-6 = June
+date-month-7 = July
+date-month-8 = August
+date-month-9 = September
+date-month-10 = October
+date-month-11 = November
+date-month-12 = December
+date-month-short-1 = Jan
+date-month-short-2 = Feb
+date-month-short-3 = Mar
+date-month-short-4 = Apr
+date-month-short-5 = May
+date-month-short-6 = Jun
+date-month-short-7 = Jul
+date-month-short-8 = Aug
+date-month-short-9 = Sep
+date-month-short-10 = Oct
+date-month-short-11 = Nov
+date-month-short-12 = Dec
+date-weekday-1 = Monday
+date-weekday-2 = Tuesday
+date-weekday-3 = Wednesday
+date-weekday-4 = Thursday
+date-weekday-5 = Friday
+date-weekday-6 = Saturday
+date-weekday-7 = Sunday
+date-weekday-short-1 = Mon
+date-weekday-short-2 = Tue
+date-weekday-short-3 = Wed
+date-weekday-short-4 = Thu
+date-weekday-short-5 = Fri
+date-weekday-short-6 = Sat
+date-weekday-short-7 = Sun
+date-long = { $weekday }, { $day } { $month } { $year }
+date-short = { $weekday }, { $day } { $month } { $year }
+date-moment = { $date }, { $time }
+
+# Money: where a currency sign ($, €) or its three letters stand (LANG-025).
+money-sign = { $minus }{ $sign }{ $number }
+money-letters = { $minus }{ $sign } { $number }
+
+# Texts of add-ons (#1230): one that no file has, and a value of a sort Shale does not know.
+i18n-text-missing = Text missing
+
+# The common words that add-ons use (ADR-0092, EXT-582).
+addon-common-add = Add
+addon-common-all = All
+addon-common-back = Back
+addon-common-cancel = Cancel
+addon-common-clear = Clear
+addon-common-close = Close
+addon-common-copy = Copy
+addon-common-delete = Delete
+addon-common-details = Details
+addon-common-done = Done
+addon-common-edit = Edit
+addon-common-error = Error
+addon-common-loading = Loading
+addon-common-more = More
+addon-common-name = Name
+addon-common-new = New
+addon-common-next = Next
+addon-common-no = No
+addon-common-none = None
+addon-common-open = Open
+addon-common-open-in-the-browser = Open in the browser
+addon-common-refresh = Refresh
+addon-common-remove = Remove
+addon-common-save = Save
+addon-common-search = Search
+addon-common-settings = Settings
+addon-common-today = Today
+addon-common-try-again = Try again
+addon-common-undo = Undo
+addon-common-unknown = Unknown
+addon-common-yes = Yes
+# A language file of an add-on that is not used, with the reason (LANG-019).
+addon-page-language-file = { $name }: { $reason }
 
 # The command palette (LANG-014).
 palette-title = Command palette
@@ -82,6 +168,8 @@ tpl-capture-captures = Captures
 tpl-menu-new-notes = New-note templates
 tpl-merge-closed = The note is not open for editing any more, so nothing was inserted
 tpl-insert-closed = The note is not open for editing, so nothing was written
+property-changed-meanwhile = not saved: the note says “{ $value }” now
+insert-changed = The note changed meanwhile, so nothing was inserted
 tpl-insert-changed = The note changed while the template was asked, so nothing was inserted
 tpl-insert-unreadable = This note could not be read, so nothing is inserted into it
 tpl-insert-conflict = This note has a conflict copy: choose one first; nothing was inserted
@@ -334,6 +422,26 @@ import-prove-cancelled = Looking for files the vault has already was cancelled: 
 excalidraw-page-built-in = Excalidraw drawings are built into Shale: there is nothing to install or switch on.
 excalidraw-page-files = Shale opens and edits .excalidraw and .excalidraw.md files.
 drawings-settings-button = Drawing settings
+drawings-open-how = How a drawing opens
+drawings-open-plain = Without coloured cables
+drawings-open-own = Each cable in its own colour
+drawings-open-kind = One hue per kind of wiring
+cable-hues-title = Colours of the kinds of cable
+cable-colour-red = Red
+cable-colour-orange = Orange
+cable-colour-green = Green
+cable-colour-cyan = Cyan
+cable-colour-blue = Blue
+cable-colour-violet = Violet
+cable-colour-yellow = Yellow
+cable-colour-brown = Brown
+cable-colour-grey = Grey
+cable-hues-own = Own colour…
+cable-hues-on-light = On the light canvas
+cable-hues-on-dark = On the dark canvas
+cable-hues-alike = { $first } and { $second } look alike.
+cable-hues-reset = Reset colours
+cable-hues-reset-none = All colours are the default ones.
 
 # web clipper page #1093 (Settings → Web clipper, below Add-ons)
 clipper-page-name = Web clipper
@@ -342,6 +450,7 @@ clipper-page-extension-get = The extension is installed in the browser: from the
 clipper-page-extension-options = What a save takes (the article or the whole page) and how pictures are saved are set in the browser, on the settings page of the extension, not here.
 
 # graph: tags (LINK-058 and following, #1135)
+graph-keys = Arrows: node · Tab: next · Enter: open · { $menu }: menu · + -: zoom · F, 0: fit · Shift+arrows: move · Esc: leave the node
 graph-tag-forces = Tag forces
 graph-tag-forces-n = Tag forces ({ $n })
 graph-tag-forces-tip = Choose tags whose notes pull together: the notes that carry a chosen tag move towards the middle of that tag's notes
@@ -596,6 +705,7 @@ graph-view-forget-failed = Could not delete the saved graph view: { $why }
 graph-leave-waiting = Waiting for the vault's files to be free, to save the graph views…
 graph-leave-still-busy = The vault's files are still in use, so the vault is not left and the graph views are not lost. Try again when the sync or the save is done
 graph-view-kept-in-recovery = The graph view “{ $name }” could not be saved in the vault, because the vault's files were in use. Its file is kept here instead: { $where }
+graph-view-kept-after-failure = The graph view “{ $name }” could not be saved in the vault. Its file is kept here instead: { $where }
 graph-view-not-kept = The graph view “{ $name }” could not be written and could not be kept either: { $why }
 graph-view-busy = The vault's files are in use by a sync or a save, so the graph view was not written or deleted. Nothing is lost: try again in a moment.
 graph-view-kept = The graph view “{ $name }” was changed elsewhere in the meantime. Yours was saved; the other version is kept as { $copies }.
@@ -708,6 +818,9 @@ event-people-no-book =
        *[other] There is no address book to add { $shown } new attendees to: no person notes were made.
     }
 event-people-failed = Could not make the person note for { $name }: { $why }
+event-attendees-no-address = No e-mail address, so not written to the event: { $names }
+event-attendees-same-address = On the event already by their e-mail address, not added again: { $names }
+event-attendees-more = and { $n } more
 
 # Contact groups (PPL-039 to PPL-046): the words of the markers in a group block, the card, the questions of an insert.
 group-marker-removed = removed
@@ -715,14 +828,36 @@ group-marker-added = added
 group-marker-changed = changed
 group-card-label = Groups
 group-list-suffix = group
+group-label-of = { $name } ({ $of })
 group-insert-pick = Group to insert
 group-insert-how = Insert the group
 group-insert-link = Insert the link to the group
 group-insert-people = Insert all its people
+group-insert-boxes = Insert all its people with tick boxes
 group-insert-none = There is no group in the address books yet. To make one, write a note there with "type: group" and its people in "members".
 group-insert-missing = Members without a person note, left out: { $n } ({ $names })
 palette-insert-group = Insert group…
+tick-task-pick = Tick a to-do
+palette-more-rows =
+    { $count ->
+        [one] { $shown } more: type to narrow the list
+       *[other] { $shown } more: type to narrow the list
+    }
+tick-task-done-title = Done
+tick-task-none = There is no to-do in the notes.
+tick-task-ticked = Ticked “{ $task }” in { $name }
+tick-task-unticked = Unticked “{ $task }” in { $name }
+tick-task-undo = Undo
+tick-task-not = The to-do in “{ $name }” was not changed: the note is different now or could not be written.
 palette-insert-menu = Open the Insert menu
+palette-link-menu = Open the Link menu
+palette-thesis-insert = Open the thesis Insert menu
+palette-thesis-part = Open the thesis Part menu
+palette-thesis-captions = Open the thesis Captions menu
+palette-cite = Insert citation…
+palette-reference = Insert reference…
+palette-label = Label this element…
+palette-formula = Formula builder…
 group-update-failed = The group lists in the notes were not updated ({ $why }). Notes: { $notes }. Change the group or the person again, or add the markers by hand.
 group-update-more = and { $n } more
 group-update-left = The group lists in these notes of “{ $vault }” were not updated: { $notes }. Change the group or the person again, or add the markers by hand.
@@ -912,6 +1047,11 @@ forge-opened-by = opened by { $author } { $age }
 forge-assigned = Assigned to { $names }
 forge-milestone = Milestone { $name }
 forge-branch = Branch { $name }
+forge-commit-files =
+    { $count ->
+        [one] { $shown } file
+       *[other] { $shown } files
+    }
 forge-open-browser = Open in browser
 forge-copy-link = Copy link
 forge-copy-md-link = Copy as Markdown link
@@ -1178,6 +1318,18 @@ update-old-running-maybe = A Shale still holds your notes, perhaps the old one, 
 crash-exec-failed = The old Shale has ended, but Shale could not start itself again: { $why }. Please start Shale by hand.
 
 # A close that would lose text is held and asked about (DATA-037)
+vault-gone = The vault folder “{ $folder }” is gone
+vault-gone-notice = The vault folder “{ $folder }” is gone. Shale writes nothing there. Unsaved texts stay open and are saved when the folder is back.
+vault-gone-dismiss = Dismiss
+vault-replaced = The folder “{ $folder }” was replaced or connected again, and Shale cannot tell whether it is the vault you opened
+vault-replaced-notice = The folder “{ $folder }” was replaced or connected again, and Shale cannot tell whether it is the vault you opened. Shale writes nothing there. Unsaved texts stay open.
+vault-empty-notice = The vault folder “{ $folder }” is empty now: it is not the folder you opened. Shale writes nothing there. Unsaved texts stay open.
+vault-reopen = Open this folder again
+vault-reopen-ask = Shale cannot tell whether this is the vault you opened. Unsaved notes would be written into it. Use it as the vault?
+vault-reopen-ask-empty = This folder is empty. Unsaved notes would be written into it. Use it as the vault?
+vault-reopen-yes = Use this folder
+vault-reopen-cancel = Cancel
+vault-missing = The folder “{ $folder }” is not there. To make a new vault, use “Create empty vault” on the start screen.
 vault-load-unsaved = The vault has been read, but “{ $file }” has changes that could not be saved yet. The vault is opened when they are saved
 close-hold-title = Some text could not be saved
 close-hold-body = Shale could not save these texts, and could not put them in the recovery folder either. If it closes now, they are lost.
@@ -1205,6 +1357,8 @@ move-job-gone = “{$name}” is not there any more, so nothing was moved
 move-job-unsaved = “{$name}” has changes that could not be saved, so nothing was moved
 move-job-cancelled = The move was cancelled. Nothing was changed
 move-job-failed = Moving “{$name}” failed: {$why}
+move-job-held = another program has {$files} open. Close it there and move again.
+move-job-maybe-held = another program probably has it, or a file in it, open. Close it there and move again. ({$why})
 move-job-note-unsaved = its new links are in the open note but not saved yet
 move-job-note-unread = it could not be read, so its links are not changed yet
 move-job-unplaced = the move ended without telling where “{ $name }” is now, so no file is made for it; your text stays open
@@ -1310,6 +1464,13 @@ flush-failed = “{ $name }” has changes that could not be saved, so nothing w
 tex-tree-busy = The document was not made: the vault's files are in use by a sync or a save. Your choices are kept; press Create again in a moment
 tex-folder-gone = The document was not made: its folder was moved or renamed meanwhile. Close this window and start again in the folder
 formula-tree-busy = Nothing was written: the vault's files are in use by a sync or a save. Your formula is kept; press Insert again in a moment
+formula-place-gone = The note changed at this place, so the formula was not inserted. Copy it, close this window and insert it again.
+thesis-place-gone = The note changed at this place, so nothing was inserted. Close this window and insert it again.
+place-in-properties = Nothing was inserted: the place is in the properties at the top of the note.
+table-changed-ended = The table was changed elsewhere, so editing the cell ended.
+table-changed-typed = The table was changed elsewhere, so editing the cell ended. This text was not written: { $text }
+table-changed-nothing = The table was changed elsewhere, so nothing was done.
+table-left-typed = Another note was opened, so this text was not written into the table: { $text }
 export-tree-busy = Nothing was written: the file is in the vault, whose files are in use by a sync or a save. Export or save again in a moment
 paperless-remove-hover = Forgets the address, and the token once the settings are saved (it stays in the keyring while another vault uses the same server). Links and downloaded files in notes stay.
 paperless-token-kept-uses = The Paperless token stays in the system keyring: the vault { $vault } uses the same server.
@@ -1331,6 +1492,19 @@ menu-select-all = Select all
 menu-insert = Insert
 menu-format = Format
 menu-copy-code = Copy code
+menu-table-wider = Column wider
+menu-table-narrower = Column narrower
+menu-table-taller = Row taller
+menu-table-lower = Row lower
+menu-table-equal = Equal sizes
+menu-peek-wider = Peek wider
+menu-peek-narrower = Peek narrower
+menu-peek-taller = Peek taller
+menu-peek-lower = Peek lower
+menu-peek-close = Close the peek
+menu-view-taller = Taller
+menu-view-lower = Lower
+menu-view-equal = Equal heights
 menu-row-above = Row above
 menu-row-below = Row below
 menu-column-left = Column to the left
@@ -1392,12 +1566,154 @@ menu-off-code-block = Not inside a code block
 menu-off-formula = Not inside a formula
 menu-off-table-cell = Not inside a table cell
 menu-keys-type = Type to search
+menu-off-marker = The note already has this marker.
 menu-keys-hint = ↑↓ to move · Enter to insert · → opens, ← goes back · Esc to close
 menu-keys-none = Nothing matches
 menu-off-exists = The note has this already
 menu-off-nothing = Nothing to do here
 menu-off-no-selection = Nothing is selected
 menu-off-grid = Click into the cell to paste there
+
+# The right-click menu of a drawing (DRAW-040).
+draw-menu-duplicate = Duplicate
+draw-menu-delete = Delete
+draw-menu-group = Group
+draw-menu-ungroup = Ungroup
+draw-menu-select-only = Select only this one
+draw-menu-to-front = To front
+draw-menu-to-back = To back
+draw-menu-style = Style…
+draw-menu-edit-text = Edit text
+draw-menu-open-link = Open link
+draw-menu-fit = Fit to view
+draw-menu-update-shapes = Update shapes…
+draw-menu-undo = Undo
+draw-menu-redo = Redo
+draw-menu-line-start = Line start
+draw-menu-line-end = Line end
+draw-ring-rectangle = Rectangle
+draw-ring-ellipse = Ellipse
+draw-ring-diamond = Diamond
+draw-ring-line = Line
+draw-ring-arrow = Arrow
+draw-ring-freedraw = Freehand drawing
+draw-ring-image = Picture
+draw-ring-frame = Frame
+draw-ring-text = Text
+draw-ring-other = Shape
+draw-ring-group = Group
+draw-ring-keys-none = Arrows: choose an item · Shift+arrows: move the view
+draw-ring-keys-ring = Arrows, Tab: next item · Enter: select · Space: add or remove · { $menu }: menu · Esc: end
+draw-ring-keys-selected = Arrows: move · { $command }+arrows: size (Shift: 10) · Tab: next · Enter: open or edit text · { $menu }: menu · Esc: back
+draw-ring-keys-point = Arrows: move the point (Shift: further) · Delete: remove it · Esc: let it go
+draw-ring-keys-shown = Arrows, Tab: next item · { $menu }: menu · Esc: end
+draw-ring-keys-connect = { $key }: connect
+draw-ring-keys-tool = Enter: put it on the drawing · Arrows: move or choose · Esc: back
+draw-ring-keys-pointer = This tool needs the pointer · Esc: back
+draw-ring-keys-style = Tab: next · Enter or Space: choose · arrows: slider · Esc: back to the drawing
+draw-ring-keys-view = +, -: zoom · { $fit }: fit to view
+draw-copy-nothing = There is nothing to copy.
+draw-copy-failed = The clipboard did not take the copy.
+draw-cut-failed = Not cut: the clipboard did not take the copy. Nothing was deleted.
+draw-cut-not = Not cut, nothing was deleted.
+draw-clip-too-large = This is too much for one copy or paste.
+draw-too-large-to-add = Not added: the drawing would be too large to open again.
+draw-paste-nothing = The clipboard holds no copied drawing parts.
+draw-paste-unreadable = This Excalidraw text cannot be read, so nothing was pasted.
+draw-paste-shorthand = This short form of Excalidraw text cannot be pasted.
+draw-paste-no-pictures-here = Pictures cannot be pasted into this kind of drawing yet. Nothing was pasted.
+draw-paste-shown-only = This drawing is only shown, so nothing can be pasted into it.
+draw-menu-straighten = Straighten connection
+draw-menu-connect = Connect…
+draw-connect-none = Select one device, shape or cable to connect.
+draw-connect-one = Only one thing can be connected at a time.
+draw-connect-locked = This is locked.
+draw-connect-freehand = A freehand stroke takes no connection.
+draw-connect-which = Which end?
+draw-connect-from = From which port?
+draw-connect-to = Connect to
+draw-connect-hint = Device, port or kind
+draw-connect-nothing = Nothing matches.
+draw-connect-end-start = Start: { $name }
+draw-connect-end-end = End: { $name }
+draw-connect-free = not connected
+draw-connect-in = in
+draw-connect-out = out
+draw-connect-both = in and out
+draw-connect-used = used
+draw-connect-not-known = not known whether it fits
+draw-connect-adapter = with an adapter
+draw-connect-direction = both send or both receive
+draw-connect-kind = another kind of port
+draw-connect-protocol = another protocol
+draw-connect-of = { $n } of { $total }
+draw-menu-previous-point = Previous point
+draw-menu-next-point = Next point
+draw-menu-add-point = Add point
+draw-menu-remove-point = Remove point
+draw-menu-remove-bends = Remove bends
+draw-bends-none = No selected cable with bends is attached to a shape.
+draw-bends-canvas = This file cannot store the points of a line, so there are no bends to remove.
+draw-straight-none = No connection leaves the selection.
+draw-straight-loose = Neither end of this connection is on a shape.
+draw-straight-elbow = An elbow arrow has right angles already.
+draw-part-fixed = A device cannot be taken apart. Select the whole device to move, resize or delete it.
+draw-group-device = A device holds together already. Select something else with it to group them.
+draw-left-out = Left out: { $list }.
+draw-copy-pictures-missing =
+    { $count ->
+        [one] { $shown } picture could not be read and was not copied.
+       *[other] { $shown } pictures could not be read and were not copied.
+    }
+draw-copy-kept-here =
+    { $count ->
+        [one] { $shown } SVG picture comes along only when pasted in this running Shale.
+       *[other] { $shown } SVG pictures come along only when pasted in this running Shale.
+    }
+draw-left-unknown =
+    { $count ->
+        [one] { $shown } unknown element
+       *[other] { $shown } unknown elements
+    }
+draw-left-iframes =
+    { $count ->
+        [one] { $shown } web frame
+       *[other] { $shown } web frames
+    }
+draw-left-unusable =
+    { $count ->
+        [one] { $shown } element without a usable place or size
+       *[other] { $shown } elements without a usable place or size
+    }
+draw-left-svg =
+    { $count ->
+        [one] { $shown } SVG picture
+       *[other] { $shown } SVG pictures
+    }
+draw-left-pictures =
+    { $count ->
+        [one] { $shown } picture that cannot be read
+       *[other] { $shown } pictures that cannot be read
+    }
+draw-left-links =
+    { $count ->
+        [one] { $shown } link
+       *[other] { $shown } links
+    }
+draw-left-bindings =
+    { $count ->
+        [one] { $shown } connection of a line that cannot be read
+       *[other] { $shown } connections of lines that cannot be read
+    }
+draw-head-none = None
+draw-head-arrow = Arrow (open)
+draw-head-triangle = Triangle (filled)
+draw-head-triangle-outline = Triangle (outline)
+draw-head-bar = Bar
+draw-head-circle = Dot (filled)
+draw-head-circle-outline = Circle (outline)
+draw-head-diamond = Diamond (filled)
+draw-head-diamond-outline = Diamond (outline)
 
 # The formatting toolbar (EDIT-026).
 toolbar-link = Link
@@ -1648,6 +1964,7 @@ text-charset-unused-why = not read as { $remembered }, which was chosen before: 
 
 # The right sidebar while no note is open (#1708).
 panel-no-note-links = Open a note to see its links.
+links-external = External links
 panel-no-note-backlinks = Open a note to see what links to it.
 panel-no-note-sections = Open a note to see its sections.
 panel-no-note-graph = Open a note to see its graph.
@@ -1667,6 +1984,162 @@ attendee-words-twice = "{ $word }" is already a word for attendee lists.
 attendee-words-taken = "{ $word }" is already a kind of callout.
 # a link to a page of a file, as the Links panel and a caption name it (LINK-088)
 link-file-page = { $name }, page { $page }
+
+# The shape panel and picker of a drawing (SHAPE-018 to SHAPE-020).
+shapes-button = Shapes panel
+shapes-title = Shapes
+shapes-search-hint = Search shapes…
+shapes-all-libraries = All libraries
+shapes-all-roles = All roles
+shapes-all-ports = All ports
+shapes-on-board = On this board
+shapes-recent = Recent
+shapes-favourites = Favourites
+shapes-problems =
+    { $count ->
+        [one] { $shown } file could not be read
+       *[other] { $shown } files could not be read
+    }
+shapes-nothing-found = No shape matches. Try fewer words or other filters.
+shapes-loading = The shape libraries are still being read. Wait a moment.
+shapes-none = There is no shape library. Turn on the draw.io add-on, or put shapes into .shale/shapes in the vault.
+shapes-all-off = Every library is switched off. Switch one on with its box in the shapes panel.
+shapes-refused-canvas = An Obsidian canvas cannot keep a device. Convert it to a drawing first.
+shapes-refused-unreadable = This drawing could not be read, so nothing is put into it. Repair the file first.
+shapes-refused-full = This drawing is full. Delete something or start another drawing.
+shapes-refused-gone = The place for this shape is no longer there. Try again.
+shapes-refused-changed = The drawing has changed in the meantime, so nothing was put in. Try again.
+shapes-not-saved = The state of the panel was not kept: { $why }
+shapes-update-title = Update shapes
+shapes-update-keys = Up/Down: device · Space: tick · P: picture · N: new ports · A: all · Enter: update · Esc: close
+shapes-update-apply = Update ticked devices ({ $count })
+shapes-update-cancel = Cancel
+shapes-update-same = Every device already matches its shape.
+shapes-update-no-device = There is no device in this drawing.
+shapes-update-none-selected = None of the selected items is a device.
+shapes-update-changed = The drawing or the libraries changed, so the list was made again. Look at it once more.
+shapes-update-without-picture = Without the picture
+shapes-update-without-ports = Without new ports
+shapes-update-gone = Port { $port } is no longer in the shape. Its dot, text and cable stay.
+shapes-update-locked = Locked, so it is not ticked at first.
+shapes-update-port-added = Port { $port } is added: it is new, or you deleted it.
+shapes-update-picture-added = The picture is added: it is new, or you deleted it.
+shapes-update-mark-added = The mark is added: it is new, or you deleted it.
+shapes-update-port-renamed = Port { $from } is now called { $to }.
+shapes-update-ports-moved = Ports that move: { $moved }, with a cable: { $cabled }. A cable follows and may be slanted after.
+shapes-update-port-data = The data of port { $port } is updated.
+shapes-update-text-kept = Your text stays: { $text }
+shapes-update-headings = The headings of the ports change.
+shapes-update-tint = The fill colour changes.
+shapes-update-mark = The mark changes.
+shapes-update-maker = The manufacturer is taken from the library: { $maker }.
+shapes-update-maker-none = The library names no manufacturer. The drawing notes that now.
+shapes-update-only-maker-added-address = Only the manufacturer's name and web address are added to its data: { $maker }. Nothing you see on the device changes.
+shapes-update-only-maker-added = Only the manufacturer's name is added to its data: { $maker }. Nothing you see on the device changes.
+shapes-update-only-maker-note = Only a note is added to its data that the library names no manufacturer. Nothing you see on the device changes.
+shapes-update-only-maker-changed = Only the manufacturer in its data changes from { $from } to { $maker }. Nothing you see on the device changes.
+shapes-update-only-maker-address = Only the manufacturer's web address in its data changes. Nothing you see on the device changes.
+shapes-update-only-maker-removed = Only the manufacturer { $from } is removed from its data, because the library names no manufacturer. Nothing you see on the device changes.
+shapes-update-picture-changed = The picture changes.
+shapes-update-picture-kept = Your picture stays.
+shapes-update-picture-no-room = There is no room for the new picture, so the old one stays.
+shapes-update-picture-covered = Ports or texts lie over the picture that stays.
+shapes-update-crowded = The text of port { $port } could not be kept clear of the others.
+shapes-update-larger = The box grows: left { $left }, top { $top }, right { $right }, bottom { $bottom }.
+shapes-update-touches = It then touches: { $names }
+shapes-update-leaves-frame = It then crosses the edge of its frame.
+shapes-update-nothing-left = With this choice nothing changes.
+shapes-update-data = Its data is taken from the shape.
+shapes-update-why-missing = No library has its shape.
+shapes-update-why-off = Its library is switched off.
+shapes-update-why-ambiguous = More than one library has a shape of this name. Switch off all but one of them with their boxes in the shapes panel.
+shapes-update-why-damaged = Its parts cannot be read.
+shapes-update-why-turned = It is turned.
+shapes-update-why-scale = Its size cannot be told.
+shapes-update-why-many = It has more parts than a device of a shape.
+shapes-update-why-reach = It lies too far out.
+shapes-library-on = Show this library
+shapes-favourite-add = Add to the favourites
+shapes-favourite-remove = Take off the favourites
+shapes-device-page = Open the device page
+credits-shapes = This drawing contains shapes of products by:
+credits-library = library ‘{ $name }’
+credits-quoted = ‘{ $name }’
+credits-unknown = Shapes from libraries whose maker is not known: { $names }.
+credits-marks = Product names are trademarks of their owners; this drawing is not connected with or approved by them.
+export-notices = Notices of manufacturers
+export-pages-at-scale = Pages at a scale
+export-pages-needs-din = Needs a paper of A0 to A5
+export-scale = Scale
+export-overlap = Overlap 10 mm to glue the pages
+export-pages-count =
+    { $count ->
+        [one] { $shown } page
+       *[other] { $shown } pages
+    }
+export-pages-notices = { $pages }, { $notices } of them for the notices of manufacturers
+export-pages-too-many = At this scale these would be { $count } pages, more than { $most }. Choose a smaller scale or a larger paper.
+export-pages-range = The drawing is too large to be split into pages.
+export-page-name = Page { $page } of A1–{ $last }
+credits-none = No drawing with shapes of a manufacturer is shown here.
+credits-more = and { $count } more
+credits-not-installed = This library is not installed here.
+shapes-about = About these shapes
+shapes-source = Source: { $source }
+shapes-dir-in = in
+shapes-dir-out = out
+shapes-kind-other = Other
+shapes-role-encoder = Encoder
+shapes-role-decoder = Decoder
+shapes-role-transmitter = Transmitter
+shapes-role-receiver = Receiver
+shapes-role-matrix = Matrix
+shapes-role-switcher = Switcher
+shapes-role-scaler = Scaler
+shapes-role-player = Player
+shapes-role-recorder = Recorder
+shapes-role-amplifier = Amplifier
+shapes-role-audio-processor = Audio processor
+shapes-role-control-processor = Control processor
+shapes-role-control-panel = Control panel
+shapes-role-display = Display
+shapes-role-projector = Projector
+shapes-role-camera = Camera
+shapes-role-microphone = Microphone
+shapes-role-loudspeaker = Loudspeaker
+shapes-role-plate = Connection plate
+shapes-role-board = Board
+shapes-role-manager = Manager
+shapes-role-switch = Network switch
+shapes-role-router = Router
+shapes-role-firewall = Firewall
+shapes-role-access-point = Access point
+shapes-role-server = Server
+shapes-role-storage = Storage
+shapes-role-rack = Rack
+shapes-role-patch-panel = Patch panel
+shapes-role-virtual-machine = Virtual machine
+shapes-role-cloud = Cloud
+shapes-role-symbol = Symbol
+shapes-role-other = Other
+
+# The coloured cables of a drawing (DRAW-051).
+drawing-cable-colours = Coloured cables
+drawing-cable-colours-hint = Show the cables in colours; the file is not changed
+drawing-cable-colours-ways = Which colours the cables get
+drawing-cables-off = Cables: no extra colours
+drawing-cables-own = Cables: each its own colour
+drawing-cables-kind = Cables: one hue per kind
+drawing-cables-picture = Picture
+drawing-cables-extension = Picture over twisted pair
+drawing-cables-network = Network
+drawing-cables-fibre = Fibre
+drawing-cables-audio = Audio
+drawing-cables-control = Control
+drawing-cables-usb = USB
+drawing-cables-power = Power
+drawing-cables-other = Other
+drawing-signal-tints = Signal way tints
 
 # The properties of a note, as the lists of completions describe them (EDIT-485).
 property-title = the title shown instead of the file name
@@ -1781,3 +2254,173 @@ property-type-group = a group of people
 property-type-event = an event
 property-today = today
 property-tomorrow = tomorrow
+interface-size = Interface size
+interface-size-percent = { $percent } %
+interface-size-now = Interface size { $percent } %
+interface-size-smaller = Make the whole window smaller
+interface-size-larger = Make the whole window larger
+interface-size-reset = Reset
+interface-size-reset-hint = Back to 100 %
+interface-size-about = Text, icons and spacing of the whole window, on this computer. Also: Ctrl and + or −, or Ctrl and the mouse wheel.
+
+shared-lists-title = Shared lists
+shared-lists-cmd-tab = Shared lists: open { $name }
+shared-lists-cmd-side = Shared lists: { $name } in the sidebar
+shared-lists-lists = Lists
+shared-lists-refresh = Refresh
+shared-lists-open-page = Open web page
+shared-lists-open-account = Open the account
+shared-lists-filter = Filter by name
+shared-lists-clear-filter = Clear the filter
+shared-lists-reading = Reading…
+shared-lists-read-at = Last read: { $time }
+shared-lists-could-not-read = Could not read.
+shared-lists-new-data = There is something new. It is shown when you move on.
+shared-lists-show-new = Show it now
+shared-lists-loading = Loading…
+shared-lists-never-read = Never read yet.
+shared-lists-empty = This list is empty.
+shared-lists-nothing-matches = Nothing matches the filter.
+shared-lists-no-account = No account is set up.
+shared-lists-no-lists = There are no lists.
+shared-lists-no-section = No section
+shared-lists-done-section = Done
+shared-lists-folded = folded
+shared-lists-unfolded = unfolded
+shared-lists-without-name = without a name
+shared-lists-added-by = Added by { $who }
+shared-lists-added-at = Added: { $time }
+shared-lists-done-at = Finished: { $time }
+shared-lists-amount = Amount: { $amount }
+shared-lists-amount-raw = As written: { $amount }
+shared-lists-section = Section: { $section }
+shared-lists-picture = Picture: { $picture }
+shared-lists-no-entry = No entry is chosen.
+shared-lists-state = State: { $state }
+shared-lists-state-open = open
+shared-lists-state-done = done
+shared-lists-state-unknown = unknown state
+shared-lists-why-offline = The server cannot be reached.
+shared-lists-why-refused-key = The server refused the key of the account.
+shared-lists-why-forbidden = The account is not allowed to see this.
+shared-lists-why-gone = It is no longer on the server.
+shared-lists-why-too-old = The server is too old for this add-on.
+shared-lists-why-too-new = The server is newer than this add-on understands.
+shared-lists-why-other = The answer of the server could not be used.
+shared-lists-act-up = up
+shared-lists-act-down = down
+shared-lists-act-first = to the first
+shared-lists-act-last = to the last
+shared-lists-act-page-up = page up
+shared-lists-act-page-down = page down
+shared-lists-act-fold = fold
+shared-lists-act-unfold = unfold
+shared-lists-act-previous-section = previous section
+shared-lists-act-next-section = next section
+shared-lists-act-open = open
+shared-lists-act-filter = filter
+shared-lists-act-next-pane = next pane
+shared-lists-act-previous-pane = previous pane
+shared-lists-act-back = back
+shared-lists-act-refresh = refresh
+shared-lists-act-open-page = web page
+shared-lists-act-account = account
+shared-lists-remove-waiting =
+    { $count ->
+        [one] This account has { $shown } waiting change of its shared lists, which is not sent once the account is gone. Press Remove again to remove the account.
+       *[other] This account has { $shown } waiting changes of its shared lists, which are not sent once the account is gone. Press Remove again to remove the account.
+    }
+shared-lists-waiting-not-counted = The waiting changes of this account cannot be counted: { $why } Press Remove again to remove the account.
+shared-lists-act-lists = lists
+shared-lists-act-tick = tick off
+shared-lists-act-amount = amount
+shared-lists-act-add = add
+shared-lists-act-undo = undo
+shared-lists-act-waiting = waiting
+shared-lists-why-name-too-long = The name is too long.
+shared-lists-why-amount-too-long = The amount there is too long to compare, so it is not overwritten.
+shared-lists-why-name-not-clear = The server cannot tell this entry from another by its name. Change it there.
+shared-lists-why-too-many = There are too many entries on the server to compare, so nothing was written.
+shared-lists-status-waiting = waiting
+shared-lists-status-sending = sending
+shared-lists-status-not-known = not known
+shared-lists-status-changed = changed by someone else
+shared-lists-status-refused = refused
+shared-lists-status-other-address = for another server address
+shared-lists-fail-not-writable = This list cannot be changed.
+shared-lists-fail-not-saved = The change could not be saved.
+shared-lists-fail-busy = Another change of this entry is being sent. Try again soon.
+shared-lists-fail-not-yet = The list was not read yet. Try again soon.
+shared-lists-fail-gone = It is no longer there.
+shared-lists-fail-unreadable = The waiting changes cannot be read.
+shared-lists-fail-invalid = That cannot be taken. A name may not be empty or too long.
+shared-lists-fail-not-possible = That is not possible here.
+shared-lists-fail-full = Too many changes are waiting.
+shared-lists-fail-nothing-to-undo = There is nothing to undo.
+shared-lists-fail-cannot-find = The entry cannot be found by its name.
+shared-lists-not-in-list = not in the list
+shared-lists-no-amount = no amount
+shared-lists-still-needed = Still needed?
+shared-lists-still-needed-keep = Yes, keep it on the list
+shared-lists-still-needed-take = No, tick it off
+shared-lists-added-again = Added again since you saw it.
+shared-lists-put-back-question = Put it back with your amount?
+shared-lists-put-back-keep = Leave it ticked off
+shared-lists-put-back-take = Put it back
+shared-lists-changed-there = Somebody else changed this.
+shared-lists-keep-theirs = Keep theirs
+shared-lists-take-mine = Take mine
+shared-lists-add-up = Add up: { $amount }
+shared-lists-theirs = Theirs: { $value }
+shared-lists-yours = Yours: { $value }
+shared-lists-which-one = Which one do you mean?
+shared-lists-discard = Discard
+shared-lists-send-again = Send again
+shared-lists-add-hint = Add: 2 l milk
+shared-lists-add-understood = Understood as: { $entry }
+shared-lists-amount-hint = Amount
+shared-lists-put-back = Put back
+shared-lists-tick = Tick off
+shared-lists-change-amount = Change amount
+shared-lists-add = Add
+shared-lists-undo = Undo
+shared-lists-waiting-title = Waiting changes
+shared-lists-something-to-read = There is something to read under “Waiting changes”.
+shared-lists-read-only-not-offered = Read only: this add-on cannot change lists.
+shared-lists-read-only-too-old = Read only: the server is too old for changes.
+shared-lists-other-sends = Another Shale window sends the changes.
+shared-lists-wants-add = Add: { $value }
+shared-lists-wants-tick = Tick off
+shared-lists-wants-put-back = Put back
+shared-lists-wants-amount = Amount: { $value }
+shared-lists-file-link = The file is a link.
+shared-lists-file-not-a-file = This is not a file.
+shared-lists-file-too-big = The file is too big.
+shared-lists-file-io = The file cannot be read.
+shared-lists-file-damaged = The file is damaged.
+shared-lists-file-newer = A newer Shale wrote the file.
+shared-lists-file-wrong-place = The file is in the wrong place.
+shared-lists-file-bad-name = The name of the file does not fit.
+shared-lists-put-aside = Put aside
+shared-lists-list-gone = a list that is gone
+shared-lists-notice-not-as-wanted = { $name } in { $list } is not as you wanted it.
+shared-lists-notice-stopped = Sending stopped. { $why }
+shared-lists-dismiss = Dismiss
+shared-lists-nothing-waits = Nothing waits.
+shared-lists-waiting-of = Waiting changes of { $account }
+shared-lists-back = Back
+shared-lists-waiting-count =
+    { $count ->
+        [one] { $shown } change waits
+       *[other] { $shown } changes wait
+    }
+shared-lists-open-count =
+    { $count ->
+        [one] { $shown } open
+       *[other] { $shown } open
+    }
+shared-lists-more =
+    { $count ->
+        [one] { $shown } more on the server
+       *[other] { $shown } more on the server
+    }

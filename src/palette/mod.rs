@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub use event::{EventList, EventPick, EventRow};
-pub use steps::{Answer, Flow, Step};
+pub use steps::{Answer, Flow, Row, Step};
 
 /// The source of the Global actions of the keymap in the ids of the palette (`action:global.new_note`).
 pub const ACTION_SOURCE: &str = "action";
@@ -97,13 +97,22 @@ pub struct Command {
     pub group: String,
     pub when: When,
     pub run: Run,
+    /// more words that find it and are never shown (LANG-028); empty for none
+    pub also: String,
 }
 
 impl Command {
     /// A command of `source` that is run by `key`: its id is `"<source>:<key>"` and its run `Run::Source`.
     pub fn of_source(source: &str, key: &str, label: &str, group: &str, when: When) -> Command {
-        Command { id: format!("{source}:{key}"), label: label.to_string(), group: group.to_string(), when, run: Run::Source { source: source.to_string(), key: key.to_string() } }
+        Command { id: format!("{source}:{key}"), label: label.to_string(), group: group.to_string(), when, run: Run::Source { source: source.to_string(), key: key.to_string() }, also: String::new() }
     }
+}
+
+/// The binding of a command of Shale's own that is an action of the note view (`shale:note.bold`), when it has one (PAL-002).
+fn own_key(keymap: &Keymap, id: &str) -> Option<String> {
+    let (source, key) = split_id(id);
+    let action = crate::keys::defs().find(|d| source == "shale" && d.id == key)?.action;
+    keymap.bindings(action).first().map(|b| b.display())
 }
 
 /// The source and the key of an id: only the first `:` splits (PAL-004). An id with no `:` has no key.
@@ -120,6 +129,8 @@ pub struct Item {
     /// the first binding as the Keybindings tab shows it; none for a command with no key
     pub key: Option<String>,
     pub run: Run,
+    /// [`Command::also`]
+    pub also: String,
     /// the position in the recent list (0 is the newest), when it is in it
     pub recent: Option<usize>,
 }
@@ -204,7 +215,7 @@ impl Palette {
     /// Does a command with this id exist now (a source's or a Global action)?
     fn exists(&self, id: &str) -> bool {
         let (source, key) = split_id(id);
-        self.commands().any(|c| c.id == id) || (source == ACTION_SOURCE && crate::keys::defs().any(|d| d.scope == Scope::Global && d.id == key && d.action != Action::CommandPalette))
+        self.commands().any(|c| c.id == id) || (source == ACTION_SOURCE && crate::keys::defs().any(|d| d.scope == Scope::Global && d.id == key && d.action != Action::CommandPalette && d.action != Action::MAIL_MENU))
     }
 
     /// The recently used ids, newest first, those that no longer exist left out (PAL-003).
@@ -218,12 +229,13 @@ impl Palette {
         let recent = self.recent_ids();
         let place = |id: &str| recent.iter().position(|r| r == id);
         let group = crate::i18n::tr("palette-group-global");
-        let actions = crate::keys::defs().filter(|d| d.scope == Scope::Global && d.action != Action::CommandPalette && (d.action != Action::NewDiagram || context.new_diagram)).map(|d| {
+        let actions = crate::keys::defs().filter(|d| d.scope == Scope::Global && !matches!(d.action, Action::CommandPalette | Action::MAIL_MENU) && (d.action != Action::NewDiagram || context.new_diagram)).map(|d| {
             let id = format!("{ACTION_SOURCE}:{}", d.id);
             let key = keymap.bindings(d.action).first().map(|b| b.display());
-            Item { recent: place(&id), id, label: d.label.to_string(), group: group.clone(), key, run: Run::Action(d.action) }
+            Item { recent: place(&id), id, label: d.label.to_string(), group: group.clone(), key, run: Run::Action(d.action), also: String::new() }
         });
-        let own = self.commands().filter(|c| c.when.met(context)).map(|c| Item { recent: place(&c.id), id: c.id.clone(), label: c.label.clone(), group: c.group.clone(), key: None, run: c.run.clone() });
+        let own =
+            self.commands().filter(|c| c.when.met(context)).map(|c| Item { recent: place(&c.id), id: c.id.clone(), label: c.label.clone(), group: c.group.clone(), key: own_key(keymap, &c.id), run: c.run.clone(), also: c.also.clone() });
         actions.chain(own).collect()
     }
 

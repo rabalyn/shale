@@ -150,7 +150,7 @@ fn key_055_the_keys_the_system_keeps_are_marked_per_system() {
 // spec: KEY-055, EDIT-306
 #[test]
 fn key_055_every_row_of_the_two_tables_is_a_valid_chord_and_every_short_name_is_short() {
-    for b in tables::BUILTIN {
+    for b in tables::builtins() {
         let (_, key) = Layer::parse(b.keys).unwrap_or_else(|| panic!("{} is no chord", b.keys));
         assert!(key.is_some(), "{} has no key", b.keys);
         assert!(!b.systems.is_empty() && b.systems.chars().all(|c| "lwm".contains(c)), "{}", b.keys);

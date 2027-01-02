@@ -1,0 +1,91 @@
+format = 1
+name = "DTP2 T 212"
+title = "Two-input DTP2 switcher and transmitter"
+description = "Switches between two HDMI sources and sends them over DTP2 or HDBaseT."
+role = "transmitter"
+keywords = ["dtp2", "transmitter"]
+source = "Specifications DTP2 T 212, 5975-D11; DTP2 T 212 brochure rev. A4 (article number, rear view)"
+body = "box"
+
+[[variants]]
+article = "60-1587-52"
+
+[[ports]]
+id = "hdmi-in-1"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "hdmi-in-2"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 2"
+
+[[ports]]
+id = "audio-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in"
+
+[[ports]]
+id = "hdmi-out-a"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out A"
+
+[[ports]]
+id = "tp-out"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP2/HDBT out B"
+modes = ["hdbaset"]
+protocol = "DTP2"
+
+[[ports]]
+id = "rs232-ir-over-tp"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP"
+modes = ["ir"]
+
+[[ports]]
+id = "contact-1"
+kind = "contact"
+dir = "both"
+side = "bottom"
+label = "Contact/tally 1"
+
+[[ports]]
+id = "contact-2"
+kind = "contact"
+dir = "both"
+side = "bottom"
+label = "Contact/tally 2"
+
+[[ports]]
+id = "rs232-control"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 control"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

@@ -49,8 +49,8 @@ pub(super) fn unpack(path: &Path) -> Vec<u8> {
 
 /// Export `f` to its `out/` and build it; the folder `public/` and Hugo's messages.
 pub(super) fn build(f: &Fixture) -> (PathBuf, String) {
-    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
+    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false, no_notices: false };
+    export(&args, &[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()), false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
     let public = f.root.join("public");
     let run = crate::program::unconfined("hugo", crate::program::Why::TestOnly).arg("--source").arg(f.out()).arg("--destination").arg(&public).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache")).output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
@@ -365,8 +365,8 @@ fn site_088_the_version_switcher_is_off_by_default_and_has_plain_links_when_aske
         return;
     }
     let f = Fixture::with("hugo-s088", "\"all_notes\": true", &[("Note.md", "Words.\n")]);
-    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
+    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false, no_notices: false };
+    export(&args, &[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()), false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
     let hugo = |env: &[(&str, &str)], dest: &str| {
         let mut c = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
         c.arg("--source").arg(f.out()).arg("--destination").arg(f.root.join(dest)).arg("--baseURL").arg("https://x.example/guide/1.2.3/").arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));
@@ -396,8 +396,8 @@ fn site_098_the_preview_parameter_adds_noindex_and_a_note_and_nothing_else() {
         return;
     }
     let f = Fixture::with("hugo-s098", "\"all_notes\": true", &[("Note.md", "Words.\n")]);
-    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false };
-    export(&args, &[], false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
+    let args = Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run: false, no_notices: false };
+    export(&args, &[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()), false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
     let hugo = |env: &[(&str, &str)], dest: &str| {
         let mut c = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
         c.arg("--source").arg(f.out()).arg("--destination").arg(f.root.join(dest)).arg("--baseURL").arg("https://x.example/guide/dev/").arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));
@@ -423,4 +423,35 @@ fn site_098_the_preview_parameter_adds_noindex_and_a_note_and_nothing_else() {
     let strip = |page: &str| page.replace("\n<meta name=\"robots\" content=\"noindex\">", "").lines().filter(|l| !l.contains("preview-note")).collect::<Vec<_>>().join("\n").replace("Development version", "Version dev");
     let same = hugo(&[("HUGO_PARAMS_VERSIONINDEX", "/guide/"), ("HUGO_PARAMS_VERSION", "dev")], "dev-plain");
     assert_eq!(strip(&dev), strip(&same), "{dev}");
+}
+
+// spec: SHAPE-113
+#[test]
+fn shape_113_the_built_page_has_the_line_below_the_drawing_escaped_with_links_and_none_without_the_switch() {
+    if !hugo_here() {
+        return;
+    }
+    let drawing = crate::pdf::credits_tests::drawing();
+    let f = Fixture::with("hugo-makers", "\"all_notes\": true", &[("index.md", "Home.\n"), ("Plan.md", "![[My Plän.excalidraw]]\n"), ("My Plän.excalidraw", &drawing)]);
+    for (no_notices, base) in [(false, "/"), (false, "https://x.example/notes/"), (true, "/")] {
+        let n = format!("{no_notices}-{}", base.len());
+        let (out, public) = (f.root.join(format!("out-{n}")), f.root.join(format!("public-{n}")));
+        let args = Args { data_dir: None, vault: f.dir.clone(), out: out.clone(), dry_run: false, no_notices };
+        export(&args, &[], &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()), false, &Default::default(), &mut Vec::new(), &mut Vec::new()).unwrap();
+        let mut hugo = crate::program::unconfined("hugo", crate::program::Why::TestOnly);
+        hugo.arg("--source").arg(&out).arg("--destination").arg(&public).arg("--baseURL").arg(base).arg("--noBuildLock").env("HUGO_CACHEDIR", f.root.join("hugo-cache"));
+        let run = hugo.output().unwrap();
+        assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        let page = html(&public, "plan");
+        let picture = page.find("class=\"drawing\"").unwrap_or_else(|| panic!("no drawing: {page}"));
+        if no_notices {
+            assert!(!page.contains("shale-credits") && !page.contains("Bright Light"), "{page}");
+            continue;
+        }
+        let line = page.find("class=\"shale-credits\"").unwrap_or_else(|| panic!("{base}: no line: {page}"));
+        assert!(picture < line, "{page}");
+        assert!(page.contains("A&amp;B &lt;i&gt; \\input{y} #1 $z$") && !page.contains("A&B <i>"), "the name is text: {page}");
+        assert!(page.contains("<a href=\"https://bright.example/\">bright.example</a>"), "{page}");
+        assert!(base == "/" || page.contains("src=\"/notes/media/drawings/"), "{page}");
+    }
 }

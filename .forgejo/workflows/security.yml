@@ -5,10 +5,14 @@
 #
 # Daily, because advisories are published for code that did not change; for every `v*` tag,
 # because a change of Cargo.lock can bring one in (a push to `main` runs nothing, ADR-0018). It takes seconds and runs
-# here, never on GitHub. A vulnerability fails the job (never the build or the release); warnings
-# do not.
+# here, never on GitHub. A vulnerability fails this workflow (never the build or the release);
+# warnings do not.
 #
-# Two jobs (FORGE-025): `audit` runs `cargo audit` and holds no secret; `report` holds the GitHub
+# Order: `audit` stays green when `cargo audit` ran to its end, whatever it found, and hands the
+# result on; `report` opens the issues; `verdict` turns the run red. A finding must not fail `audit`:
+# Forgejo likely hands on no outputs of a failed job, and `report` was then skipped.
+#
+# Three jobs (FORGE-025): `audit` runs `cargo audit`; it and `verdict` hold no secret; `report` holds the GitHub
 # token, runs no cargo and no code of the dependency tree, and reads only the result of `audit`
 # (as job outputs: the image has no Node for the artifact actions). The token is the Actions secret
 # ADVISORY_ISSUES_TOKEN, a fine-grained GitHub token for rabalyn/shale with the single permission
@@ -70,31 +74,28 @@ jobs:
         # and installed again only when the version changes
         run: cargo install cargo-audit --version 0.23.0 --locked --root /cache/tools
 
-      # reads only Cargo.lock, so it needs no build and no system libraries
-      - name: Audit the dependencies
+      - name: Install jq
         run: |
-          status=0
-          /cache/tools/bin/cargo-audit audit || status=$?
-          echo "$status" >audit-status
-          /cache/tools/bin/cargo-audit audit --json >audit.json || true
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends jq >/dev/null
 
-      # the result for the job `report`: the exit status and the JSON, compressed, one line each
-      - name: Hand the result on
+      # reads only Cargo.lock, so it needs no build and no system libraries
+      - name: Show the audit
+        # for the log only: the step below decides
+        run: /cache/tools/bin/cargo-audit audit || true
+
+      # the last step of the job: what it finds does not fail the job (the job `verdict` does that), so
+      # that the outputs reach `report`. It fails when cargo audit did not run to its end.
+      - name: Audit the dependencies
         id: result
         run: |
-          {
-            echo "status=$(cat audit-status)"
-            echo "json=$(gzip -9c audit.json | base64 -w0)"
-          } >>"$GITHUB_OUTPUT"
-
-      - name: Fail for a vulnerability
-        run: |
-          status=$(cat audit-status)
-          [ "$status" = 0 ] || { echo "::error::cargo audit found a vulnerability (see the issues labelled security on GitHub)"; exit "$status"; }
+          status=0
+          /cache/tools/bin/cargo-audit audit --json >audit.json || status=$?
+          sh .forgejo/scripts/security-result.sh audit "$status" audit.json >>"$GITHUB_OUTPUT"
 
   report:
     needs: audit
-    # also when `audit` failed for a vulnerability: that is what is reported
+    # whenever `audit` has a result, a vulnerability included: that is what is reported
     if: always() && needs.audit.outputs.json != ''
     runs-on: ubuntu-latest
     container:
@@ -139,3 +140,46 @@ jobs:
         run: |
           printf '%s' "$AUDIT_JSON" | base64 -d | gzip -dc >audit.json
           sh scripts/report-advisories.sh audit.json
+
+  # the last job, whatever happened before: red for a vulnerability, for an audit that did not run and for a
+  # result that was not reported; warnings alone (unmaintained, unsound, yanked) stay green (BUILD-009)
+  verdict:
+    needs: [audit, report]
+    if: always()
+    runs-on: ubuntu-latest
+    container:
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+    steps:
+      - name: Trust the runner's extra CA, if any
+        run: |
+          if [ -f /usr/local/share/ca-certificates/runner-extra-ca.crt ]; then
+            update-ca-certificates >/dev/null 2>&1
+            echo "Added the runner's extra CA."
+          fi
+
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          # the token goes in git's environment, never on its command line (argv shows in the process list)
+          git_auth() {
+            if [ -n "$TOKEN" ]; then
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+                GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" git "$@"
+            else
+              git "$@"
+            fi
+          }
+          git_auth fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Decide the run
+        env:
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          AUDIT_STATUS: ${{ needs.audit.outputs.status }}
+          AUDIT_HAS_RESULT: ${{ needs.audit.outputs.json != '' }}
+          REPORT_RESULT: ${{ needs.report.result }}
+        run: sh .forgejo/scripts/security-result.sh verdict

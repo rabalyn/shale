@@ -8,8 +8,8 @@
 //! 09:12 · @ben:x ^m-…`) are read as well.
 //!
 //! A note is read into a [`Doc`] (the text above the messages, the messages, the line of
-//! neighbours) and written from it again, so a message that arrives late, or an older page, lands
-//! at its place in time. Pure: the text in, the text out. Reading what [`render`] wrote and
+//! neighbours, and what a person wrote below a day heading) and written from it again, so a message that arrives late, or an older page, lands
+//! at its place in time and no line of the person's is lost. Pure: the text in, the text out. Reading what [`render`] wrote and
 //! writing it again gives the same text, which is what makes the archive idempotent (CHAT-410).
 
 use super::render::{anchor_of_line, Msg};
@@ -26,6 +26,9 @@ pub const HEAD_MARK: &str = "#### ";
 /// the same day, and at most this many minutes later.
 pub const GROUP_MINUTES: i64 = 5;
 
+/// The day of a message when the note says none.
+const NO_DAY: &str = "0000-00-00";
+
 /// A note read into its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Doc {
@@ -33,6 +36,8 @@ pub struct Doc {
     /// line of neighbours and without trailing blank lines
     pub pre: String,
     pub msgs: Vec<Msg>,
+    /// what a person wrote below a day heading, which is no message's (CHAT-432, #1897), in the order of the note
+    pub own: Vec<Own>,
     /// the line to the neighbouring days (CHAT-433), kept at the top and the bottom
     pub nav: Option<String>,
     /// the check values of the note's line (OWN-003): what Shale wrote for each message, written last again by [`render`]; empty for a note without one
@@ -42,12 +47,59 @@ pub struct Doc {
     pub foreign: Option<String>,
 }
 
+/// What stands between a day heading and the message after it, or the end of the note (#1897): a line of the person's, a heading they changed or made. It is kept as it is and
+/// written back at its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Own {
+    /// the day of the messages it stands with
+    pub day: String,
+    /// the block id of the message above it, if there is one
+    pub after: Option<String>,
+    /// the heading's line and every line below it, blank ones too
+    pub text: String,
+}
+
 /// The date of a day heading (`## 2026-11-20 Fri`), when the line is one.
 pub fn day_heading(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("## ")?;
     let date = rest.get(..10)?;
     let ok = date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
     (ok && (rest.len() == 10 || rest[10..].starts_with(' '))).then_some(date)
+}
+
+/// The day heading that [`render`] writes.
+fn heading_of(date: &str) -> String {
+    let days = t::parse_ymd(date).unwrap_or(0);
+    format!("## {date} {}", t::WEEKDAYS[t::weekday(days) as usize])
+}
+
+/// Is the day heading `line` one that Shale wrote, with nothing of the person's in it?
+fn is_plain_heading(line: &str, date: &str) -> bool {
+    let line = line.trim_end();
+    line == heading_of(date) || line.len() == "## ".len() + date.len()
+}
+
+/// Are the messages below the day heading in line `i` of its day, `date`? Those below a heading that Shale wrote are. One in the person's own words is Shale's heading that they
+/// changed, or a line about some day that they typed between two messages; it is the second, and gives no message another day, when it is
+/// - earlier than the day of the headings above it (`now`), or right below another heading (`below`),
+/// - in the middle of the messages of one sender (a line of only the time follows), or
+/// - not earlier than a heading of Shale's further down: the messages are in time order.
+fn gives_day(lines: &[&str], i: usize, date: &str, now: Option<&str>, below: bool) -> bool {
+    if t::parse_ymd(date).is_none() {
+        return false;
+    }
+    if is_plain_heading(lines[i], date) {
+        return true;
+    }
+    let rest = &lines[i + 1..];
+    let follows = rest.iter().find_map(|l| start_of(l)).is_some_and(|s| matches!(s, Start::Follow));
+    let later = rest.iter().any(|l| day_heading(l).is_some_and(|d| is_plain_heading(l, d) && d <= date));
+    !below && now.is_none_or(|now| date >= now) && !follows && !later
+}
+
+/// Is line `i` inside the text of the message that is open: does a line with a block id come before the next message starts?
+fn is_inside(lines: &[&str], i: usize) -> bool {
+    lines[i + 1..].iter().find_map(|l| if start_of(l).is_some() { Some(false) } else { anchor_of_line(l).map(|_| true) }).unwrap_or(false)
 }
 
 /// Is the line the one to the neighbouring days (`← [[A]] · [[B]] →`)?
@@ -209,7 +261,8 @@ fn take_id(body: &str) -> Option<(String, String)> {
     Some((id, lines.join("\n")))
 }
 
-fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut HashSet<String>, pre_end: &mut Option<usize>) {
+/// The message that begins with `open` and ends at `end` is added to `msgs`; false when it is none (what starts like a message but has no block id).
+fn resolve(text: &str, open: &Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut HashSet<String>) -> bool {
     // the person's blocks below the message are not its text and no reader sees their inside (OWN-006, OWN-008)
     let (clean, found) = blocks::extract(&text[open.from..end.max(open.from)], &|l| anchor_of_line(l).is_some());
     let persons: Vec<String> = found.into_iter().map(|b| b.inner).collect();
@@ -220,8 +273,9 @@ fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut H
             m.body = under.to_string();
             m.blocks = persons;
             msgs.push(m);
+            return true;
         }
-        return;
+        return false;
     }
     let (name, user) = msgs.last().map(|b| (b.name.clone(), b.user.clone())).unwrap_or_default();
     let (time, name, user, found) = match group_heading(line) {
@@ -243,16 +297,63 @@ fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut H
         }
         None => (follow_marker(line).unwrap_or("00:00").to_string(), name, user, take_id(under)),
     };
-    match found {
-        Some((anchor, rest)) => msgs.push(Msg { anchor, stamp: format!("{} {time}", open.day), sec: 0, name, user, body: rest.trim().to_string(), blocks: persons }),
-        // what starts like a message but has no block id is none: its text stays where it is, with
-        // the message above it (or above all of them)
-        None => match msgs.last_mut() {
-            Some(last) => last.body = format!("{}\n\n{}", last.body, text[open.at..end.max(open.at)].trim()).trim().to_string(),
-            None if *pre_end == Some(open.at) => *pre_end = None,
-            None => {}
-        },
+    let Some((anchor, rest)) = found else { return false };
+    msgs.push(Msg { anchor, stamp: format!("{} {time}", open.day), sec: 0, name, user, body: rest.trim().to_string(), blocks: persons });
+    true
+}
+
+/// What [`parse`] has read of the messages so far.
+struct Reader<'a> {
+    text: &'a str,
+    msgs: Vec<Msg>,
+    own: Vec<Own>,
+    seen: HashSet<String>,
+    /// where the first message or day heading starts: what is above it is `pre`
+    pre_end: Option<usize>,
+    open: Option<Open>,
+    /// the day heading (where it starts, its day, the message above it) below which no message came yet
+    heading: Option<(usize, String, Option<String>)>,
+}
+
+impl Reader<'_> {
+    /// Is a message open whose block id has not come before `end`?
+    fn has_no_id(&self, end: usize) -> bool {
+        self.open.as_ref().is_some_and(|o| !matches!(o.start, Start::Legacy(_)) && !self.text[o.from..end].lines().any(|l| anchor_of_line(l).is_some()))
     }
+
+    /// The message that is open ends at `end`.
+    fn close(&mut self, end: usize) {
+        let Some(open) = self.open.take() else { return };
+        if resolve(self.text, &open, end, &mut self.msgs, &mut self.seen) {
+            self.close_heading(open.at);
+        } else if self.heading.is_some() {
+            // no message: its text stays below the day heading
+        } else if let Some(last) = self.msgs.last_mut() {
+            // its text stays where it is, with the message above it (or above all of them)
+            last.body = format!("{}\n\n{}", last.body, self.text[open.at..end.max(open.at)].trim()).trim().to_string();
+        } else if self.pre_end == Some(open.at) {
+            self.pre_end = None;
+        }
+    }
+
+    /// What stands below the last day heading ends at `end`.
+    fn close_heading(&mut self, end: usize) {
+        let Some((at, day, after)) = self.heading.take() else { return };
+        let text: String = self.text[at..end].lines().flat_map(|l| [l, "\n"]).collect();
+        self.own.push(Own { day, after, text });
+    }
+}
+
+impl Own {
+    /// Is there anything of the person's in it, or only the heading that Shale writes? `daily`: a note of one day, in which Shale writes none.
+    fn is_persons(&self, msgs: &[Msg], daily: bool) -> bool {
+        let (line, below) = self.text.split_once('\n').unwrap_or((self.text.as_str(), ""));
+        daily || !below.trim().is_empty() || !day_heading(line).is_some_and(|d| is_plain_heading(line, d)) || !msgs.iter().any(|m| day_of(m) == self.day)
+    }
+}
+
+fn day_of(m: &Msg) -> &str {
+    m.stamp.get(..10).unwrap_or("")
 }
 
 /// Read a note.
@@ -276,48 +377,58 @@ pub fn parse(text: &str) -> Doc {
         }
         None => taken.text.as_str(),
     };
-    let first_day = super::notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)).filter(|d| t::parse_ymd(d).is_some()).unwrap_or_else(|| "0000-00-00".into());
+    let first_day = super::notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)).filter(|d| t::parse_ymd(d).is_some()).unwrap_or_else(|| NO_DAY.into());
     // the line to the neighbours at the bottom is no part of the last message
     let (main, mut nav) = match text.trim_end().rsplit_once('\n') {
         Some((above, last)) if is_nav(last) => (&text[..above.len() + 1], Some(last.trim().to_string())),
         _ => (text, None),
     };
-    let mut day = first_day;
-    let mut pre_end: Option<usize> = None;
-    let mut msgs: Vec<Msg> = vec![];
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut open: Option<Open> = None;
+    // a daily note has no day heading of Shale's: one in it is the person's, and its messages are all of the day of the note
+    let daily = super::notes::is_daily(text) && first_day != NO_DAY;
+    let plain: Vec<&str> = main.split_inclusive('\n').map(|l| l.trim_end_matches(['\n', '\r'])).collect();
+    let blocks = blocks::spans(&plain, &|l| anchor_of_line(l).is_some());
+    let mut now: Option<String> = None;
+    let mut read = Reader { text: main, msgs: vec![], own: vec![], seen: HashSet::new(), pre_end: None, open: None, heading: None };
     let mut at = 0;
-    for line in main.split_inclusive('\n') {
-        let l = line.trim_end_matches(['\n', '\r']);
-        let day_of = day_heading(l);
-        let start = if day_of.is_some() { None } else { start_of(l) };
-        if day_of.is_some() || start.is_some() {
-            if let Some(o) = open.take() {
-                resolve(main, o, at, &mut msgs, &mut seen, &mut pre_end);
-            }
-            pre_end.get_or_insert(at);
+    for (i, line) in main.split_inclusive('\n').enumerate() {
+        let l = plain[i];
+        // (a heading in a block of the person's is a line of the block, OWN-006, and one within the text of a message is text)
+        let heading = day_heading(l).filter(|_| !blocks.iter().any(|b| b.0 < i && i < b.1) && !(read.has_no_id(at) && is_inside(&plain, i)));
+        let start = if heading.is_some() { None } else { start_of(l) };
+        if heading.is_some() || start.is_some() {
+            read.close(at);
+            read.pre_end.get_or_insert(at);
         }
-        if let Some(d) = day_of {
-            day = d.to_string();
+        if let Some(d) = heading {
+            let gives = !daily && gives_day(&plain, i, d, now.as_deref(), read.heading.is_some());
+            if gives {
+                now = Some(d.to_string());
+            }
+            // (one that gives no day is a line like any other below the heading above it)
+            if gives || read.heading.is_none() {
+                read.close_heading(at);
+                read.heading = Some((at, now.clone().unwrap_or_else(|| first_day.clone()), read.msgs.last().map(|m| m.anchor.clone())));
+            }
         }
         if let Some(start) = start {
-            open = Some(Open { start, line: l.to_string(), day: day.clone(), at, from: at + line.len() });
+            read.open = Some(Open { start, line: l.to_string(), day: now.clone().unwrap_or_else(|| first_day.clone()), at, from: at + line.len() });
         }
         at += line.len();
     }
-    if let Some(o) = open.take() {
-        resolve(main, o, main.len(), &mut msgs, &mut seen, &mut pre_end);
-    }
+    read.close(main.len());
+    read.close_heading(main.len());
+    let Reader { msgs, mut own, pre_end, .. } = read;
+    own.retain(|o| o.is_persons(&msgs, daily));
     let mut pre: Vec<&str> = main[..pre_end.unwrap_or(main.len())].lines().collect();
-    if let Some(i) = pre.iter().position(|l| is_nav(l)) {
+    // (a line of the person's that only looks like it is not the one at the bottom, and stays)
+    if let Some(i) = pre.iter().position(|l| is_nav(l) && nav.as_deref().is_none_or(|n| n == l.trim())) {
         nav.get_or_insert_with(|| pre[i].trim().to_string());
         pre.remove(i);
         if i > 0 && i < pre.len() && pre[i - 1].trim().is_empty() && pre[i].trim().is_empty() {
             pre.remove(i);
         }
     }
-    Doc { pre: pre.join("\n").trim_end().to_string(), msgs, nav, line: entries, foreign }
+    Doc { pre: pre.join("\n").trim_end().to_string(), msgs, own, nav, line: entries, foreign }
 }
 
 /// A line of a message's text that would be read as a part of the layout is changed so that it is not
@@ -380,31 +491,68 @@ pub fn render(doc: &Doc, by_day: bool) -> String {
     }
 }
 
+/// Where each text of [`Doc::own`] goes: before which message (the number of messages: after the last), in the order they are written. It stays after the message it was below when that
+/// is of its day, else it is at the start of its day; a text whose day has no message any more stands where the day would.
+fn places(doc: &Doc, by_day: bool) -> Vec<(usize, &Own)> {
+    let mut out: Vec<(usize, bool, &Own)> = doc
+        .own
+        .iter()
+        .map(|o| {
+            let above = doc.msgs.iter().position(|m| Some(&m.anchor) == o.after.as_ref() && (!by_day || day_of(m) == o.day));
+            let day = || doc.msgs.iter().position(|m| day_of(m) == o.day).or_else(|| doc.msgs.iter().position(|m| day_of(m) > o.day.as_str())).unwrap_or(doc.msgs.len());
+            (above.map_or_else(day, |i| i + 1), above.is_none(), o)
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let days = || if a.1 { a.2.day.cmp(&b.2.day) } else { std::cmp::Ordering::Equal };
+        (a.0, a.1).cmp(&(b.0, b.1)).then_with(days)
+    });
+    out.into_iter().map(|(i, _, o)| (i, o)).collect()
+}
+
+/// Writes the texts of `own` that go before the message `i`; `shown` is the day the headings above give, as [`parse`] reads it.
+fn write_own(out: &mut String, own: &[(usize, &Own)], i: usize, shown: &mut Option<String>) {
+    for (_, o) in own.iter().filter(|(at, _)| *at == i) {
+        let line = o.text.lines().next().unwrap_or("");
+        if let Some(d) = day_heading(line).filter(|d| t::parse_ymd(d).is_some() && (is_plain_heading(line, d) || *d == o.day)) {
+            *shown = Some(d.to_string());
+        }
+        out.push_str(&o.text);
+    }
+}
+
 fn render_messages(doc: &Doc, by_day: bool) -> String {
     let mut out = match (&doc.nav, doc.pre.lines().position(|l| l.starts_with("# "))) {
         (Some(nav), Some(i)) => {
             let mut lines: Vec<&str> = doc.pre.lines().collect();
             lines.insert(i + 1, "");
             lines.insert(i + 2, nav);
+            // (a person's line right under the title gets a blank line, or the next write would)
+            if lines.get(i + 3).is_some_and(|l| !l.trim().is_empty()) {
+                lines.insert(i + 3, "");
+            }
             lines.join("\n")
         }
         (Some(nav), None) => format!("{}\n\n{nav}", doc.pre),
         (None, _) => doc.pre.clone(),
     };
-    if doc.msgs.is_empty() {
+    if doc.msgs.is_empty() && doc.own.is_empty() {
         out.push('\n');
         return out;
     }
     out.push_str("\n\n");
     let mut before: Option<&Msg> = None;
     let mut used: HashSet<String> = HashSet::new();
-    for m in &doc.msgs {
-        let date = m.stamp.get(..10).unwrap_or("");
+    let own = places(doc, by_day);
+    let mut shown: Option<String> = None;
+    for (i, m) in doc.msgs.iter().enumerate() {
+        write_own(&mut out, &own, i, &mut shown);
+        let date = day_of(m);
         let time = m.stamp.get(11..16).unwrap_or("00:00");
-        let new_day = before.is_none_or(|b| b.stamp.get(..10) != Some(date));
-        if by_day && new_day {
-            let days = t::parse_ymd(date).unwrap_or(0);
-            out.push_str(&format!("## {date} {}\n\n", t::WEEKDAYS[t::weekday(days) as usize]));
+        let new_day = before.is_none_or(|b| day_of(b) != date);
+        if by_day && shown.as_deref() != Some(date) {
+            out.push_str(&format!("{}\n\n", heading_of(date)));
+            shown = Some(date.to_string());
         }
         let continues = before.is_some_and(|b| !new_day && !m.user.is_empty() && b.user == m.user && (0..=GROUP_MINUTES).contains(&(minutes(&m.stamp) - minutes(&b.stamp))));
         if continues {
@@ -423,7 +571,11 @@ fn render_messages(doc: &Doc, by_day: bool) -> String {
         out.push_str("\n\n");
         before = Some(m);
     }
+    write_own(&mut out, &own, doc.msgs.len(), &mut shown);
     if let Some(nav) = &doc.nav {
+        if !out.ends_with("\n\n") {
+            out.push('\n');
+        }
         out.push_str(nav);
         out.push('\n');
     } else {
@@ -453,7 +605,7 @@ mod tests {
     }
 
     fn doc(msgs: Vec<Msg>) -> Doc {
-        Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, nav: None, line: vec![], foreign: None }
+        Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, own: vec![], nav: None, line: vec![], foreign: None }
     }
 
     /// The lines of a note that start a message, or a group.

@@ -24,17 +24,40 @@ use std::path::{Path, PathBuf};
 // re-exported here, so every caller keeps writing `fsutil::write_atomic`.
 use shale_fsio::named;
 pub use shale_fsio::refuse_link_at;
-#[cfg(windows)]
-pub(crate) use shale_fsio::winacl;
 #[cfg(unix)]
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
-    copy_new, copy_new_plain_from, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_in_folder_no_follow, open_read, read, read_small,
-    read_small_to_string, read_to_string, remove_if_unchanged_in, rename_noreplace, rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, replace_if_unchanged_private, replace_unchanged_with, sync_file, sync_folder,
-    write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
+    copy_new, copy_new_plain_from, copy_new_scratch, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, make_dirs_in, open_append, open_in_folder_no_follow,
+    open_read, read, read_small, read_small_to_string, read_to_string, remove_if_in, remove_if_unchanged_in, rename_noreplace, rename_replace, replace_existing_if_unchanged_in, replace_if_unchanged_in, replace_if_unchanged_private,
+    replace_unchanged_with, sync_file, sync_folder, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
 };
+#[cfg(windows)]
+pub(crate) use shale_fsio::{is_open_elsewhere, winacl};
 
 pub use shale_fsio::Replaced;
+
+/// Make the folder `dir` of a state file that is written without its vault's root: below a `.shale` folder the vault is what holds that folder, and it must be
+/// there ([`make_dirs_in`]); a folder of Shale's own, outside every vault, is made with all its parents (DATA-050).
+pub fn make_state_dirs(dir: &Path) -> io::Result<()> {
+    // (a folder that is there, also a `.shale` that is a link, is left to the writer)
+    if dir.is_dir() {
+        return Ok(());
+    }
+    match dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == ".shale")).and_then(Path::parent) {
+        Some(vault) => make_dirs_in(vault, dir),
+        None => fs::create_dir_all(dir),
+    }
+}
+
+/// Make the folder `dir`: with [`make_dirs_in`] when it is in the vault at `root`, else (a folder of Shale's own, outside the vault, as the device files of a
+/// synced vault) with all its parents (DATA-050).
+pub fn make_dirs_for(root: &Path, dir: &Path) -> io::Result<()> {
+    if !root.as_os_str().is_empty() && dir.starts_with(root) {
+        make_dirs_in(root, dir)
+    } else {
+        fs::create_dir_all(dir)
+    }
+}
 
 /// Windows: what tells one file from another even when its name and times are the same: the volume
 /// and the file index (the counterpart of the inode, DATA-002). A file made by an atomic save has

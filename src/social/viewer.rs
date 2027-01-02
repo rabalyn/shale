@@ -129,12 +129,23 @@ struct Keys {
     toggle: bool,
     /// Space: play or pause the video
     space: bool,
+    /// Shift+arrows: how far a zoomed picture moves
+    pan: Vec2,
 }
 
+/// how far one Shift+arrow moves a zoomed picture
+const PAN_STEP: f32 = 40.0;
+
 fn read_keys(ctx: &egui::Context) -> Keys {
-    let mut k = Keys { close: false, step: 0, zoom: 1.0, toggle: false, space: false };
+    let mut k = Keys { close: false, step: 0, zoom: 1.0, toggle: false, space: false, pan: Vec2::ZERO };
     ctx.input_mut(|i| {
         k.close = i.consume_key(Modifiers::NONE, Key::Escape);
+        // (asked before the plain arrows, which also match with Shift held)
+        for (key, x, y) in [(Key::ArrowLeft, 1.0, 0.0), (Key::ArrowRight, -1.0, 0.0), (Key::ArrowUp, 0.0, 1.0), (Key::ArrowDown, 0.0, -1.0)] {
+            if i.consume_key(Modifiers::SHIFT, key) {
+                k.pan += Vec2::new(x, y) * PAN_STEP;
+            }
+        }
         if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
             k.step -= 1;
         }
@@ -187,7 +198,7 @@ fn body_of(v: &Viewer, env: &Env) -> Body {
 /// Show the viewer over `rect` (the tab). `keys`: plain keys may be used (no dialog is open).
 /// Returns true when it is to be closed.
 pub fn show(ctx: &egui::Context, rect: Rect, v: &mut Viewer, env: &Env, rects: &mut Vec<(String, Rect)>, keys: bool) -> bool {
-    let k = if keys { read_keys(ctx) } else { Keys { close: false, step: 0, zoom: 1.0, toggle: false, space: false } };
+    let k = if keys { read_keys(ctx) } else { Keys { close: false, step: 0, zoom: 1.0, toggle: false, space: false, pan: Vec2::ZERO } };
     let mut close = k.close;
     let mut step = k.step;
     let mut zoom_by = k.zoom;
@@ -269,9 +280,9 @@ pub fn show(ctx: &egui::Context, rect: Rect, v: &mut Viewer, env: &Env, rects: &
                         let size = t.size_vec2();
                         let fit = (pic.width() / size.x).min(pic.height() / size.y).clamp(MIN_SCALE, MAX_SCALE);
                         let area = ui.interact(pic, ui.scope_id().with("viewer-picture"), Sense::drag());
-                        let wheel = if area.hovered() { ctx.input(|i| i.smooth_scroll_delta().y) } else { 0.0 };
-                        if wheel != 0.0 && note.is_none() {
-                            zoom_by *= (wheel * 0.004).exp();
+                        let wheel = wheel_zoom(ctx, area.hovered());
+                        if note.is_none() {
+                            zoom_by *= wheel;
                         }
                         if toggle {
                             v.zoom = if v.zoom.is_some() { None } else { Some(1.0) };
@@ -280,7 +291,7 @@ pub fn show(ctx: &egui::Context, rect: Rect, v: &mut Viewer, env: &Env, rects: &
                         if zoom_by != 1.0 && note.is_none() {
                             v.zoom = Some((v.zoom.unwrap_or(fit) * zoom_by).clamp(MIN_SCALE, MAX_SCALE));
                         }
-                        v.pan = if v.zoom.is_some() { v.pan + area.drag_delta() } else { Vec2::ZERO };
+                        v.pan = if v.zoom.is_some() { v.pan + area.drag_delta() + k.pan } else { Vec2::ZERO };
                         let scale = v.zoom.unwrap_or(fit);
                         let drawn = Rect::from_center_size(pic.center() + v.pan, size * scale);
                         ui.painter_at(pic).image(t.id(), drawn, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
@@ -316,7 +327,7 @@ pub fn show(ctx: &egui::Context, rect: Rect, v: &mut Viewer, env: &Env, rects: &
             let at = Rect::from_min_max(egui::pos2(rect.min.x + 16.0, rect.max.y - alt_h), rect.max - Vec2::new(16.0, 6.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
                 egui::ScrollArea::vertical().id_salt("viewer-alt").auto_shrink([false, true]).show(ui, |ui| {
-                    let r = ui.add(egui::Label::new(text(&alt).size(crate::fonts::px(14.0))).wrap());
+                    let r = ui.add(egui::Label::new(text(&alt)).wrap());
                     rects.push(("viewer:alt".into(), r.rect));
                 });
             });
@@ -342,4 +353,13 @@ fn spinner(ui: &mut egui::Ui, ctx: &egui::Context, pic: Rect, rects: &mut Vec<(S
     crate::spinner::Spinner::new().size(28.0).color(Color32::WHITE).paint_at(ui, r);
     rects.push(("viewer:spinner".into(), r));
     ctx.request_repaint_after(std::time::Duration::from_millis(100));
+}
+
+/// The factor the wheel asks for over the picture, with Ctrl or without; over the picture the wheel is not the interface size's (CFG-099).
+fn wheel_zoom(ctx: &egui::Context, hovered: bool) -> f32 {
+    if !hovered {
+        return 1.0;
+    }
+    crate::interface_size::claim_wheel(ctx);
+    ctx.input(|i| (i.smooth_scroll_delta().y * 0.004).exp() * i.zoom_delta())
 }

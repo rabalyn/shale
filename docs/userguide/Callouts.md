@@ -99,12 +99,16 @@ Zammad tickets use four more words, `zammad-in`, `zammad-out`, `zammad-internal`
 
 `[!carousel]` is a type of its own, for a row of pictures with buttons to step through them (see [[Reading view]]); one with no picture line is a note.
 
+# Writing in a callout
+
+**Enter** starts the next line with the same `>` marks, so you write a long callout or quote without typing them. A list or to-do in it goes on as anywhere else (next number, open box), and Enter on an empty item ends the list while the quote goes on. **Enter on a line with only the marks** takes off one level, so two Enters at the end leave the callout (in a nested one, one level at a time). **Shift+Enter** is a plain new line. In vim-style editing, **o** and **O** keep the marks too.
+
 # Inserting a callout
 
 You do not have to type the marker. **Insert** → **Callout** in the formatting toolbar (see [[Editor]]) opens a menu of the 13 types, each with its icon and colour. Pick one:
 
 - With **nothing selected**, `> [!type] ` is written as a block of its own (a blank line before and after it, so it never joins the paragraph around it), and the cursor stands after `] `, ready for the title.
-- With **text selected**, the lines of the selection become the callout's body: each gets a `> ` in front, and the head `> [!type] ` is put above them. The cursor goes to the end of the body.
+- With **text selected**, the lines of the selection become the callout's body: each gets a `> ` in front (a line that is a quote already goes one level deeper), and the head `> [!type] ` is put above them. The cursor goes to the end of the body.
 
 Either way it is one undo step. The entry is off in a table cell (the tooltip says so). It has no key until you bind `note.callout` ("Note: Callout button") in Settings → Keybindings; that key opens the menu. You can still type `[!` in a quote for the list of types, or `!` at the start of a line for the insert menu ([[Editor]]).
 

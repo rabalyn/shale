@@ -24,6 +24,12 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 - The **bell** shows how many notifications are unread. Click it for the list of the recent ones: newest
   first, unread in bold. Click one to open its item. **Mark all read** reads all of them, **Clear** empties
   the list. While the list is open no banner or message covers it; what arrives then is in the list.
+- The list opens right above the bell. Drag its top edge, its free side or the corner between them to make it
+  larger or smaller; a double click on that corner gives the usual size. The size is kept on this computer
+  (also in Settings → Notifications, **Size of the bell's window**).
+- By keyboard: `Ctrl+Shift+H` opens the list with the keyboard in it. **Up** and **Down** choose an entry,
+  **Enter** opens it, **Shift** with an arrow changes the size, **Shift+Home** gives the usual size, **Esc**
+  closes the list.
 - The list belongs to this computer, not to a vault: it holds the last 200 notifications of the last 30
   days, for all vaults. Losing it loses nothing but history.
 - An item opens in the open tab of its view when there is one, else in a new tab. A task opens its note at its
@@ -50,6 +56,7 @@ to disk, and it adds nothing to the unread number.
 | Keys | What it does |
 |---|---|
 | (no key, set one in Settings → Keybindings) | open the newest unread notification |
+| `Ctrl+Shift+H` | open the list of the bell, or close it |
 | `Ctrl+Shift+X` | open the next unread one, from the newest to older ones and round again |
 | `Ctrl+Shift+R` | dismiss all: the banners go and every notification is read |
 | `Ctrl+Shift+A` | switch do not disturb on or off |

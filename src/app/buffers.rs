@@ -50,6 +50,12 @@ macro_rules! buffer_kinds {
 
 buffer_kinds!(Note, Drawing, Text, Diagram);
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the files that [`ShaleApp::hold_on_to_only_copy`] read on this thread.
+    pub(crate) static ONLY_COPY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Where a path goes when a file or a folder moves: `None` for a path that stays.
 pub(crate) type Remap<'a> = &'a dyn Fn(&Path) -> Option<PathBuf>;
 
@@ -82,21 +88,41 @@ impl ShaleApp {
         self.vault.as_ref().is_some_and(|v| v.unplaced.contains(p) && v.abs(p).symlink_metadata().is_err())
     }
 
-    /// A file is at an unplaced path again. A buffer without edits whose file holds other text now was the only copy of its own: it counts as
-    /// edited from here on, so that nothing reads over it and its save keeps both (DATA-044, DATA-003). A diagram tab watches its file itself.
+    /// [`Self::hold_on_to_only_copy`] for every unplaced path: before a scan or a swapped index is taken in.
     pub(super) fn hold_on_to_only_copies(&mut self) {
-        let Some(v) = self.vault.as_ref() else { return };
-        for rel in &v.unplaced {
-            let Ok(there) = crate::fsutil::read(v.abs(rel)).map(|bytes| crate::vault::Stamp::of_bytes(&bytes)) else { continue };
-            if let Some(d) = self.notes.get_mut(rel).filter(|d| d.unreadable.is_none() && d.base != there) {
-                d.dirty = true;
-            }
-            if let Some(d) = self.drawings.get_mut(rel).filter(|d| d.error.is_none() && d.read_only.is_none() && d.base != there) {
-                d.dirty = true;
-            }
-            if let Some(d) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).filter(|d| d.base != there) {
-                d.dirty = true;
-            }
+        let paths: Vec<PathBuf> = self.vault.as_ref().map(|v| v.unplaced.iter().cloned().collect()).unwrap_or_default();
+        for rel in paths {
+            self.hold_on_to_only_copy(&rel);
+        }
+    }
+
+    /// Whatever may put the file's text over the open buffer of `rel` calls this first. When a file is at an unplaced path again, a buffer without edits
+    /// whose file holds other text was the only copy of its own: it counts as edited from here on, so that nothing reads over it and its save keeps
+    /// both (DATA-044, DATA-003). A file that is there and cannot be read counts as other text. Nothing is read for any other path, nor for a
+    /// buffer that has edits already. A diagram tab watches its file itself.
+    pub(crate) fn hold_on_to_only_copy(&mut self, rel: &Path) {
+        let Some(v) = self.vault.as_ref().filter(|v| v.unplaced.contains(rel)) else { return };
+        let mut note = self.notes.get_mut(rel).filter(|d| !d.dirty && d.unreadable.is_none());
+        let mut drawing = self.drawings.get_mut(rel).filter(|d| !d.dirty && d.error.is_none() && d.read_only.is_none());
+        let mut text = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).filter(|d| !d.dirty);
+        if note.is_none() && drawing.is_none() && text.is_none() {
+            return;
+        }
+        #[cfg(test)]
+        ONLY_COPY_READS.with(|n| n.set(n.get() + 1));
+        let there = match crate::fsutil::read(v.abs(rel)) {
+            Ok(bytes) => Some(crate::vault::Stamp::of_bytes(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => None,
+        };
+        if let Some(d) = note.as_mut().filter(|d| Some(d.base) != there) {
+            d.dirty = true;
+        }
+        if let Some(d) = drawing.as_mut().filter(|d| Some(d.base) != there) {
+            d.dirty = true;
+        }
+        if let Some(d) = text.as_mut().filter(|d| Some(d.base) != there) {
+            d.dirty = true;
         }
     }
 
@@ -153,7 +179,9 @@ impl ShaleApp {
     /// The file at `rel` was changed on disk by Shale itself (the links in it were rewritten by a rename, a move, an import or "Fix link"): every open
     /// buffer of it takes the file as it is now, except one with unsaved edits. That one keeps its text and its old base, so that its next save finds the
     /// file changed and writes the edits to a conflict copy, and the file stays as Shale wrote it (#1372, DATA-003, DATA-009). One `match` without a `_` arm.
+    /// A buffer that is the only copy of its text is held by [`Self::hold_on_to_only_copy`].
     pub(crate) fn reload_buffer(&mut self, rel: &Path) {
+        self.hold_on_to_only_copy(rel);
         for kind in BufferKind::ALL {
             match kind {
                 BufferKind::Note => {
@@ -168,7 +196,7 @@ impl ShaleApp {
                 }
                 BufferKind::Text => {
                     if let (Some(tab), Some(v)) = (self.text_tabs.get_mut(rel), self.vault.as_ref()) {
-                        tab.take_disk(&v.abs(rel));
+                        tab.take_own_write(&v.abs(rel));
                     }
                 }
                 // (the diagram tab watches its file itself: it reads a changed one again, or keeps its edits, whose write then keeps both)
@@ -196,6 +224,16 @@ impl ShaleApp {
         };
         self.scenes.put(rel, doc.scene.clone());
         self.drawings.insert(rel.to_path_buf(), doc);
+    }
+
+    /// [`Self::reload_drawing_dropping_edits`] for a file that another program, or a sync, may have changed: it is marked when the buffer
+    /// takes another version than it had (DATA-047).
+    pub(crate) fn reload_drawing_from_outside(&mut self, rel: &Path) {
+        let was = self.drawings.get(rel).map(|d| d.base);
+        self.reload_drawing_dropping_edits(rel);
+        if let (Some(was), Some(d), Some(v)) = (was, self.drawings.get(rel), self.vault.as_ref()) {
+            v.outside.taken(rel, was, d.base);
+        }
     }
 
     /// Drop the buffers at or below `rel`: the file or the folder went to the trash.
@@ -238,6 +276,9 @@ impl ShaleApp {
             }
         }
         rekey(&mut self.move_job.copies, remap, |_, _| {});
+        if let Some(v) = self.vault.as_ref() {
+            v.outside.moved(remap);
+        }
     }
 
     /// The choices the vault's state keeps for text files follow a move (EDIT-315).

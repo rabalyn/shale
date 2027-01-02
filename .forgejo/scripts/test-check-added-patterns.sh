@@ -5,9 +5,26 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECK="$HERE/check-added-patterns.sh"
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" "$STUB"' EXIT
 FAILED=0
 N=0
+# a stand-in git, first in PATH: it fails only for the calls that match BREAK_GIT, a shell pattern over " <args> "
+REAL_GIT=$(command -v git)
+STUB=$(mktemp -d)
+printf '#!/bin/sh\ncase " $* " in ${BREAK_GIT:-}) echo "fatal: broken for the test" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$STUB/git"
+chmod +x "$STUB/git"
+# broken <name> <pattern> <call named in the message> <base> <head>: the check stops with exit 2
+broken() {
+  N=$((N + 1))
+  OUT=$(PATH="$STUB:$PATH" BREAK_GIT="$2" sh "$CHECK" "$4" "$5" 2>&1)
+  CODE=$?
+  if [ "$CODE" = 2 ] && printf '%s' "$OUT" | grep -Fq -- "git $3 failed" && printf '%s' "$OUT" | grep -Fq "broken for the test"; then
+    echo "ok $N - $1"
+  else
+    echo "not ok $N - $1 (exit $CODE): $OUT"
+    FAILED=1
+  fi
+}
 
 cd "$TMP" || exit 1
 git init -q -b main .
@@ -266,6 +283,37 @@ expect "DEV-060 the report is sorted by path and line (a.rs:3 first)" 1 "src/a.r
 FIRST=$(printf '%s\n' "$OUT" | sed -n 1p)
 N=$((N + 1))
 if [ "$FIRST" = "src/a.rs:3: [ok-discard] foo().ok();" ]; then echo "ok $N - DEV-060 the first finding is the first line of the first file"; else echo "not ok $N - order: $FIRST"; FAILED=1; fi
+
+# an added line that starts with `++ ` is not a file header
+# the break: take `header &&` off the `+++ ` rule of the script
+fresh
+printf 'fn x() {}\nconst D: &str = r"\n++ b/none.rs\n";\n    foo().ok();\n' > src/a.rs
+finish "a diff in a string"
+expect "DEV-060 an added line starting with ++ does not rename the file" 1 "src/a.rs:5: [ok-discard]"
+
+# a git call that fails stops the check (the same range is a finding with nothing broken)
+fresh
+printf 'fn x() {}\n    foo().ok();\n' > src/a.rs
+finish add
+N=$((N + 1))
+PATH="$STUB:$PATH" BREAK_GIT="" sh "$CHECK" "$BASE" HEAD >/dev/null 2>&1; CODE=$?
+if [ "$CODE" = 1 ]; then echo "ok $N - DEV-060 the stand-in git passes through"; else echo "not ok $N - stand-in git exit $CODE"; FAILED=1; fi
+# the break: take `|| stop log` off
+broken "DEV-060 a failing git log stops the check" '* log *' log "$BASE" HEAD
+# the break: pipe `git diff` into awk again
+broken "DEV-060 a failing git diff stops the check" '* diff -U0 *' diff "$BASE" HEAD
+# the break: take `|| stop show` off (or put `|| continue` back)
+broken "DEV-060 a failing git show stops the check" '* show *' show "$BASE" HEAD
+
+# a git config that changes the path prefixes does not hide files
+# the break: take `--src-prefix=a/ --dst-prefix=b/` off the `git diff` call of the script
+fresh
+printf 'fn x() {}\n    foo().ok();\n' > src/a.rs
+finish add
+git config diff.noprefix true
+OUT=$(sh "$CHECK" "$BASE" HEAD 2>&1); CODE=$?
+git config --unset diff.noprefix
+expect "DEV-060 diff.noprefix in the git config hides nothing" 1 "src/a.rs:2: [ok-discard]"
 
 # usage errors
 N=$((N + 1))

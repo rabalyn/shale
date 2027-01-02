@@ -35,10 +35,10 @@ impl Gates {
         let (start_rx, scanned_tx, done_rx, n) = (Mutex::new(start_rx), Mutex::new(scanned_tx), Mutex::new(done_rx), calls.clone());
         app.rescan.with_runner(move |input: ScanInput, probes: Vec<DrawingProbe>| {
             n.fetch_add(1, Ordering::SeqCst);
-            start_rx.lock().unwrap().recv_timeout(Duration::from_secs(10)).expect("the test lets the scan start");
+            start_rx.lock().unwrap().recv_timeout(test_dir::HANG_GUARD).expect("the test lets the scan start");
             let out: Outcome = scan(input, probes);
             let _ = scanned_tx.lock().unwrap().send(());
-            let _ = done_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            let _ = done_rx.lock().unwrap().recv_timeout(test_dir::HANG_GUARD);
             out
         });
         Gates { start, scanned, done, calls }
@@ -47,7 +47,7 @@ impl Gates {
     /// Let the scan run and wait until it has read the files.
     fn scan_now(&self) {
         self.start.send(()).unwrap();
-        self.scanned.recv_timeout(Duration::from_secs(10)).expect("the scan ends");
+        self.scanned.recv_timeout(test_dir::HANG_GUARD).expect("the scan ends");
     }
 
     fn deliver(&self) {
@@ -63,10 +63,10 @@ fn frame(app: &mut ShaleApp, ctx: &egui::Context) {
 /// Run frames until `ready` holds.
 fn frames_until(app: &mut ShaleApp, what: &str, mut ready: impl FnMut(&ShaleApp) -> bool) {
     let ctx = egui::Context::default();
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !ready(app) {
         frame(app, &ctx);
-        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+        assert!(Instant::now() < end, "{what}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -152,11 +152,11 @@ fn net_013_only_one_scan_runs_at_a_time() {
     let gates = Gates::new(&mut app);
     let ctx = egui::Context::default();
     // the first scan has begun (its worker thread may be slow to get going)
-    let began = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while gates.calls.load(Ordering::SeqCst) == 0 {
         app.rescan.due_now();
         frame(&mut app, &ctx);
-        assert!(began.elapsed() < Duration::from_secs(60), "the first scan did not begin");
+        assert!(Instant::now() < end, "the first scan did not begin");
         std::thread::sleep(Duration::from_millis(5));
     }
     // while it runs, more frames with a scan due must not begin another
@@ -242,6 +242,36 @@ fn net_013_a_result_does_not_overwrite_a_drawing_saved_while_the_scan_ran() {
     gates.deliver();
     frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
     assert_eq!(app.drawings[&rel].scene.elements.len(), 1, "the older read does not replace the saved drawing");
+}
+
+// spec: NET-013, DATA-002, DATA-003
+#[test]
+fn net_013_a_result_does_not_overwrite_a_drawing_edited_while_the_scan_ran() {
+    let scene = |n: usize| {
+        let mut s = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
+        s.elements.truncate(n);
+        s.to_json()
+    };
+    let (mut app, d) = app_in("drawing-edited", &[("D.excalidraw", scene(3).as_bytes())]);
+    let rel = PathBuf::from("D.excalidraw");
+    app.open(&rel, false);
+    let gates = Gates::new(&mut app);
+    let theirs = scene(2);
+    write(&d, "D.excalidraw", &theirs);
+    app.rescan.due_now();
+    frame(&mut app, &egui::Context::default());
+    gates.scan_now();
+    // the scan has read the other program's version; the drawing was clean then and is edited only now, not saved yet
+    let doc = app.drawings.get_mut(&rel).unwrap();
+    assert!(!doc.dirty && doc.scene.elements.len() == 3, "nothing was applied yet");
+    doc.scene.elements.truncate(1);
+    doc.dirty = true;
+    doc.last_edit = Instant::now() + Duration::from_secs(60);
+    gates.deliver();
+    frames_until(&mut app, "the scan did not end", |a| !a.rescan.in_flight());
+    let doc = &app.drawings[&rel];
+    assert_eq!((doc.scene.elements.len(), doc.dirty), (1, true), "the unsaved edit stays");
+    assert_eq!(crate::fsutil::read_to_string(d.join("D.excalidraw")).unwrap(), theirs, "and the other version too");
 }
 
 // spec: NET-013
@@ -831,9 +861,9 @@ fn imp_100_the_first_read_of_the_media_is_listed_only_when_it_takes_two_seconds(
         assert_eq!(media(app.busy.list_at(info.started + Duration::from_secs(2))), 1, "listed once it takes two seconds");
     }
     // the read writes its index in the vault: wait for it, or it makes the folder again after the test removed it (DEV-052)
-    let start = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while app.busy.info(&MEDIA_HASH_INDEX).is_some() {
-        assert!(start.elapsed() < Duration::from_secs(60), "the read of the media did not end");
+        assert!(std::time::Instant::now() < end, "the read of the media did not end");
         app.media_index_tick(&egui::Context::default());
         std::thread::sleep(Duration::from_millis(10));
     }

@@ -3,6 +3,7 @@
 
 use super::anchor::anchor;
 use crate::app::ShaleApp;
+use crate::clickable::ComboBoxPointer;
 use crate::dms::client::Client;
 use crate::dms::form::{Form, PAPERLESS_CHECK};
 use crate::dms::settings::{self, PaperlessVault, Pick};
@@ -63,7 +64,7 @@ impl ShaleApp {
         anchor(ui, "paperless.pick", |ui| {
             ui.horizontal(|ui| {
                 ui.label("A picked document");
-                egui::ComboBox::from_id_salt("paperless-pick").selected_text(form.pick.label()).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("paperless-pick").selected_text(form.pick.label()).show_pointer(ui, |ui| {
                     for p in Pick::ALL {
                         ui.selectable_value(&mut form.pick, p, p.label());
                     }

@@ -171,3 +171,41 @@ fn sec_094_the_finished_file_keeps_web_and_mail_links_and_loses_other_external_r
     }
     assert!(d.contains("w:instr=\" PAGE \"") && d.contains("TOC \\o"), "a page number and a table of contents stay: {d}");
 }
+
+// spec: DOCX-009
+#[test]
+fn docx_009_the_finished_file_has_no_custom_properties_and_no_address_of_a_picture_on_this_computer() {
+    let picture = |descr: &str| format!("<w:r><w:drawing><pic:cNvPr xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\" descr=\"{descr}\" id=\"1\" name=\"Picture\"/></w:drawing></w:r>");
+    let document = format!("<w:document xmlns:w=\"{W}\"><w:body><w:p>{}{}</w:p><w:sectPr/></w:body></w:document>", picture("file:///run/x/shale-tex-1/diagram%20a.png"), picture("sub/own.png"));
+    let footnotes = format!("<w:footnotes xmlns:w=\"{W}\"><w:footnote><w:p>{}</w:p></w:footnote></w:footnotes>", picture("file:///C:/Temp/shale/note.png"));
+    let content_types =
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Override PartName=\"/docProps/custom.xml\" ContentType=\"c\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"k\"/></Types>".to_string();
+    let docx = zip(&[
+        ("[Content_Types].xml", content_types),
+        (
+            "_rels/.rels",
+            rels(&[
+                rel("rId1", &format!("{REL}/officeDocument"), "word/document.xml", false),
+                rel("rId3", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "docProps/core.xml", false),
+                rel("rId5", &format!("{REL}/custom-properties"), "docProps/custom.xml", false),
+            ]),
+        ),
+        ("word/document.xml", document),
+        ("word/footnotes.xml", footnotes),
+        ("word/styles.xml", styles("")),
+        ("docProps/core.xml", "<coreProperties/>".to_string()),
+        ("docProps/custom.xml", "<Properties>shale-thesis</Properties>".to_string()),
+    ]);
+    let made = finish(&docx, &PrintLook::default()).unwrap();
+    let names = names_of(&made);
+    assert!(!names.iter().any(|n| n == "docProps/custom.xml"), "{names:?}");
+    assert!(names.iter().any(|n| n == "docProps/core.xml"), "{names:?}");
+    let r = text_of(&made, "_rels/.rels");
+    assert!(!r.contains("custom.xml") && r.contains("docProps/core.xml") && r.contains("word/document.xml"), "{r}");
+    let types = text_of(&made, "[Content_Types].xml");
+    assert!(!types.contains("custom.xml") && types.contains("/docProps/core.xml"), "{types}");
+    let d = text_of(&made, "word/document.xml");
+    assert!(d.contains("descr=\"diagram%20a.png\"") && d.contains("descr=\"sub/own.png\"") && !d.contains("file:"), "{d}");
+    let f = text_of(&made, "word/footnotes.xml");
+    assert!(f.contains("descr=\"note.png\"") && !f.contains("file:"), "{f}");
+}

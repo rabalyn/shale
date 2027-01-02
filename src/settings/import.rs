@@ -263,9 +263,9 @@ mod tests {
         let info = busy.info(&PANDOC_PROBE).expect("the look is a task");
         assert_eq!((info.label.as_str(), info.cancellable), ("Looking for pandoc…", false));
         assert!(probe.running() && busy.begin(PANDOC_PROBE, "again").is_none(), "one look at a time");
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while probe.running() {
-            assert!(start.elapsed() < Duration::from_secs(20), "the look ends");
+            assert!(std::time::Instant::now() < end, "the look ends");
             probe.poll();
             std::thread::sleep(Duration::from_millis(2));
         }

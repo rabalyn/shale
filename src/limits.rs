@@ -17,6 +17,13 @@ pub const MAX_CHAT_UNDELIVERED_ENTRIES: usize = 500;
 /// Largest `.excalidraw.md` file read as a drawing.
 pub const MAX_DRAWING_FILE_BYTES: usize = 32 << 20;
 
+/// The most one paste of drawing elements takes (DRAW-045): text, elements, points of lines, pictures and one text.
+pub const MAX_PASTE_BYTES: usize = 32 << 20;
+pub const MAX_PASTE_ELEMENTS: usize = 10_000;
+pub const MAX_PASTE_POINTS: usize = 100_000;
+pub const MAX_PASTE_PICTURES: usize = 50;
+pub const MAX_PASTE_STRING_BYTES: usize = 1 << 20;
+
 /// Largest `.bib` file read as a bibliography.
 pub const MAX_BIB_FILE_BYTES: usize = 32 << 20;
 /// Longest text one `@string` may expand to.
@@ -47,6 +54,31 @@ pub const MAX_PDF_FILE_BYTES: u64 = 256 << 20;
 pub const MAX_PDF_PAGE_POINTS: f32 = 14_400.0;
 /// Time one PDF page may take to render before the render is given up.
 pub const PDF_RENDER_BUDGET: Duration = Duration::from_secs(20);
+
+/// Largest file of a shape set that is read (SHAPE-025).
+pub const MAX_SHAPE_FILE_BYTES: usize = 64 << 10;
+/// Most shapes of one shape set (SHAPE-025).
+pub const MAX_SHAPES_PER_SET: usize = 5_000;
+/// Most bytes of all the files of all shape sets that one load reads.
+pub const MAX_SHAPE_TOTAL_BYTES: usize = 64 << 20;
+/// Most shape sets of a vault.
+pub const MAX_VAULT_SHAPE_SETS: usize = 64;
+/// Most entries of one folder of a shape set that are looked at, and most families of a set.
+pub const MAX_SHAPE_FOLDER_ENTRIES: usize = 10_000;
+pub const MAX_SHAPE_FAMILIES: usize = 512;
+/// Most problems of shape files that are kept to be shown.
+pub const MAX_SHAPE_PROBLEMS: usize = 200;
+/// Most ports and slots of one shape (SHAPE-025).
+pub const MAX_SHAPE_PORTS: usize = 256;
+pub const MAX_SHAPE_SLOTS: usize = 64;
+/// Most keywords of one shape (SHAPE-025).
+pub const MAX_SHAPE_KEYWORDS: usize = 64;
+/// Most entries of the other lists of a shape: variants and former ids; modes and `works_with` entries of a port.
+pub const MAX_SHAPE_LIST: usize = 256;
+pub const MAX_SHAPE_PORT_LIST: usize = 16;
+/// Longest label and longest other text of a shape, in characters (SHAPE-025).
+pub const MAX_SHAPE_LABEL: usize = 200;
+pub const MAX_SHAPE_TEXT: usize = 1_000;
 
 /// Largest media file loaded (and shown) from a chat, 32 MB. The limit for *sending* an attachment is another one
 /// (`MAX_CHAT_ATTACHMENT_BYTES`, 25 MB); the two are not merged.

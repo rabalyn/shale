@@ -125,7 +125,7 @@ fn part(ui: &mut Ui, env: &mut Env, thread: &Thread, i: usize) {
         Some(Part::Text(text)) => env.markdown(ui, text),
         Some(Part::Plain { text, why }) => {
             ui.separator();
-            crate::text_select::label(ui, egui::Label::new(RichText::new(why).color(theme::palette().muted).size(12.0)).wrap());
+            crate::text_select::label(ui, egui::Label::new(RichText::new(why).color(theme::palette().muted)).wrap());
             // plain text: no Markdown, so nothing in it is a link, an embed or a picture
             crate::text_select::label(ui, egui::Label::new(RichText::new(text)).wrap());
         }
@@ -144,7 +144,7 @@ fn thread_body(ui: &mut Ui, viewport: Rect, env: &mut Env, thread: &Arc<Thread>,
     let top = ui.cursor().min.y;
     crate::text_select::label(ui, egui::Label::new(RichText::new(&thread.title).size(env.look.0 * 1.3).strong().color(theme::palette().text_strong)).wrap());
     if let Some(why) = &thread.unreadable {
-        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("This note could not be read ({why}). Shale will not change the file.")).color(theme::palette().muted).size(12.0)).wrap());
+        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("This note could not be read ({why}). Shale will not change the file.")).color(theme::palette().muted)).wrap());
         return 0;
     }
     header(ui, env, thread, key);
@@ -208,7 +208,7 @@ fn buttons(ui: &mut Ui, place: &Place) -> (bool, bool, bool) {
         if let Some(url) = &place.thread.source_url {
             let r = crate::clickable::pointer(ui.button(format!("Open in {}", place.addon))).on_hover_ui(|ui| {
                 ui.label(RichText::new(url).color(theme::palette().link));
-                ui.label(RichText::new("Opens in your browser").small().color(theme::palette().muted));
+                ui.label(RichText::new("Opens in your browser").color(theme::palette().muted));
             });
             in_source = r.clicked();
         }

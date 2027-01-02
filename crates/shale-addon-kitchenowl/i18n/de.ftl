@@ -1,0 +1,21 @@
+action-check = Konto prüfen
+field-token = Dauerhaftes Token
+field-token-help = Ein dauerhaftes Token, das du in den Einstellungen von KitchenOwl erstellst. Es läuft nicht ab, darf alles, was du darfst, und du kannst es in KitchenOwl widerrufen.
+setting-pictures = Bilder neben den Einträgen
+setting-pictures-description = Zeigt neben jedem Eintrag mit Symbol eine kleine Zeichnung.
+
+check-version = KitchenOwl Version { $version }.
+check-newer = Dieses KitchenOwl ist neuer, als das Add-on kennt. Es wird trotzdem gelesen.
+check-user = Das Token gehört „{ $name }“.
+check-households = Haushalte: { $names }
+check-no-households = Dieses Konto ist in keinem Haushalt.
+check-too-old = Dieses KitchenOwl ist zu alt: Version { $version }. Nötig ist mindestens Version { $needed }.
+check-too-new = Dieses KitchenOwl verlangt ein neueres Programm als dieses Add-on.
+check-refused = KitchenOwl hat das Token abgelehnt.
+check-forbidden = Dieses Token darf das nicht.
+check-offline = KitchenOwl ist nicht erreichbar.
+check-certificate = Dem Zertifikat des Servers wird nicht vertraut.
+check-not-kitchenowl = Diese Adresse antwortet, aber nicht wie ein KitchenOwl.
+check-server-error = KitchenOwl hat mit einem Fehler geantwortet.
+check-server-said = KitchenOwl sagt: „{ $text }“
+check-address = Diese Adresse geht nicht. Gib eine ein, die mit https beginnt (http nur auf diesem Rechner).

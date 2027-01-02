@@ -133,7 +133,7 @@ fn server() -> FakePaperless {
 }
 
 fn wait<T>(job: &crate::busy::Job<T>) -> T {
-    job.recv_timeout(std::time::Duration::from_secs(60)).expect("an answer in time").expect("no panic")
+    job.recv_timeout(test_dir::HANG_GUARD).expect("an answer in time").expect("no panic")
 }
 
 // spec: DMS-049, DMS-024
@@ -144,10 +144,9 @@ fn dms_049_the_lists_of_the_form_come_from_the_server_as_a_task_and_a_token_that
     let mut f = Form::new("Scan");
     f.fetch_lists(&busy, &fake.address(), Secret::new(crate::dms::fake_server::TOKEN), || {});
     assert!(f.loading());
-    let mut ticks = 0;
-    while !f.poll() && ticks < 2000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !f.poll() && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(5));
-        ticks += 1;
     }
     assert!(!f.loading() && f.problem.is_none(), "{:?}", f.problem);
     let lists = f.lists.clone().expect("the lists");
@@ -161,20 +160,18 @@ fn dms_049_the_lists_of_the_form_come_from_the_server_as_a_task_and_a_token_that
     });
     let mut g = Form::new("Scan");
     g.fetch_lists(&busy, &no_users.address(), Secret::new(crate::dms::fake_server::TOKEN), || {});
-    let mut ticks = 0;
-    while !g.poll() && ticks < 2000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !g.poll() && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(5));
-        ticks += 1;
     }
     assert!(g.problem.is_none() && g.lists.expect("the lists").users.is_empty());
     // a server that does not answer: said in words, the upload stays possible
     let down = FakePaperless::start(|_| Response::json(401, &json!({})));
     let mut h = Form::new("Scan");
     h.fetch_lists(&busy, &down.address(), Secret::new("tok"), || {});
-    let mut ticks = 0;
-    while !h.poll() && ticks < 2000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !h.poll() && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(5));
-        ticks += 1;
     }
     assert!(h.lists.is_none() && h.problem.as_deref().is_some_and(|p| p.contains("refused the token") && p.contains("title and a date only")), "{:?}", h.problem);
     assert!(h.meta().is_ok());

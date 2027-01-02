@@ -207,7 +207,7 @@ pub struct BrowserLog {
 impl BrowserLog {
     /// The code the person read off the page (waits for the browser).
     pub fn wait_for_code(&self) -> String {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
         loop {
             if let Some(c) = self.code.lock().unwrap().clone() {
                 return c;

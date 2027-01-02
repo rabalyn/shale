@@ -1,0 +1,21 @@
+action-check = Check the account
+field-token = Long-lived token
+field-token-help = A long-lived token that you make in the settings of KitchenOwl. It does not expire, may do everything you may do, and can be revoked in KitchenOwl.
+setting-pictures = Pictures beside the entries
+setting-pictures-description = Show a small drawing beside each entry that has an icon.
+
+check-version = KitchenOwl version { $version }.
+check-newer = This KitchenOwl is newer than this add-on knows. It is read all the same.
+check-user = The token belongs to “{ $name }”.
+check-households = Households: { $names }
+check-no-households = This account is in no household.
+check-too-old = This KitchenOwl is too old: version { $version }. At least version { $needed } is needed.
+check-too-new = This KitchenOwl asks for a newer client than this add-on is.
+check-refused = KitchenOwl refused the token.
+check-forbidden = This token may not do this.
+check-offline = KitchenOwl cannot be reached.
+check-certificate = The certificate of the server is not trusted.
+check-not-kitchenowl = This address answers, but not as a KitchenOwl.
+check-server-error = KitchenOwl answered with an error.
+check-server-said = KitchenOwl says: “{ $text }”
+check-address = This address cannot be used. Type one that begins with https (http only on this computer).

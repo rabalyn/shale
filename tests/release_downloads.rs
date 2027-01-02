@@ -1,5 +1,6 @@
 //! The release workflow's downloads for macOS (a dmg) and Windows (BUILD-024, BUILD-017), and what GitHub and Forgejo do with a tag (FORGE-003): the jobs pack and upload
-//! them, the final `release` job attests everything and is the only one that may write.
+//! them; the final `release` job takes the Linux x86_64 files alone (ADR-0095, BUILD-086), attests them
+//! and is the only one that may write.
 //! (The workflow itself runs only on GitHub, so these tests read its text.)
 
 use std::fs;
@@ -40,7 +41,7 @@ fn build_024_windows_packs_its_zip_and_checks_it() {
     assert!(!j.contains("codesign") && !j.contains("notar"), "unsigned");
     assert!(j.contains("shell: bash"), "the packing runs in bash");
     assert!(j.contains("name: shale-windows-x86_64\n          path: release/"), "the artifact");
-    // BUILD-082: the tests run beside the build, in `*-tests`; the release job waits for them
+    // BUILD-082: the tests run beside the build, in `*-tests`
     assert!(!j.contains("cargo test"), "the download job runs no tests");
     assert!(j.contains("permissions:\n      contents: read"), "read-only");
     assert!(j.contains("7z a -tzip") && j.contains("7z t"), "the zip is made and tested with 7z");
@@ -73,7 +74,7 @@ fn build_024_macos_packs_an_ad_hoc_signed_app_in_a_dmg_and_checks_it() {
     assert!(j.contains("shasum -a 256 -c \"$ASSET.sha256\""), "the checksum is not checked");
     assert!(j.contains("shell: bash"));
     assert!(j.contains("name: shale-macos-arm64\n          path: release/"), "the artifact");
-    // BUILD-082: the tests run beside the build, in `*-tests`; the release job waits for them
+    // BUILD-082: the tests run beside the build, in `*-tests`
     assert!(!j.contains("cargo test"), "the download job runs no tests");
     assert!(j.contains("permissions:\n      contents: read"), "read-only");
 }
@@ -151,30 +152,25 @@ fn build_024_the_app_bundle_has_the_layout_and_the_info_plist_of_a_mac_app() {
     assert!(plist.contains("<string>dev-1a2b3c4</string>") && plist.contains("<key>CFBundleVersion</key>\n\t<string>0.0.0</string>"));
 }
 
-// spec: BUILD-024
+// spec: BUILD-014, BUILD-086
 #[test]
-fn build_024_the_release_job_needs_the_builds_and_the_tests_attests_everything_and_alone_may_write() {
+fn build_086_the_release_job_needs_exactly_linux_and_its_tests_and_attests_every_released_file() {
     let wf = workflow();
     let rel = job(&wf, "release");
-    assert!(rel.contains("needs: [linux, macos, windows, macos-tests, windows-tests]"));
-    assert!(rel.contains("actions/download-artifact@") && rel.contains("merge-multiple: true"));
-    for subject in ["linux", "macos", "windows"] {
+    assert!(rel.contains("\n    needs: [linux, linux-tests]\n"), "exactly these two jobs");
+    assert!(!rel.contains("\n    if:"), "a failed, cancelled or skipped one of the two must skip the release");
+    let released = ["linux", "guide", "pdf", "keymap", "guidesite", "extchromium", "extfirefox"];
+    for subject in released {
         assert!(rel.contains(&format!("release/${{{{ steps.files.outputs.{subject} }}}}\n")), "{subject}: file not attested");
         assert!(rel.contains(&format!("release/${{{{ steps.files.outputs.{subject} }}}}.sha256\n")), "{subject}: checksum not attested");
-        assert!(rel.contains("sha256sum -c"));
     }
-    assert!(rel.contains("\"$MACOS\" \"$MACOS.sha256\" \"$WINDOWS\" \"$WINDOWS.sha256\""), "the new files are not verified against the attestation");
+    assert!(rel.contains("sha256sum -c"));
+    assert!(rel.contains(&format!("test \"$(ls | wc -l)\" = {}\n", released.len() * 2)), "the count: each file and its checksum");
+    for var in ["ASSET", "GUIDE", "PDF", "KEYMAP", "GUIDESITE", "EXTCHROMIUM", "EXTFIREFOX"] {
+        assert!(rel.contains(&format!("\"${var}\" \"${var}.sha256\"")), "{var}: not verified against the attestation");
+    }
     assert!(rel.contains("--deny-self-hosted-runners") && rel.contains("gh release create"));
-    assert!(
-        rel.contains("xattr -dr com.apple.quarantine /Applications/Shale.app")
-            && rel.contains("macos-arm64.dmg")
-            && rel.contains("Open Anyway")
-            && rel.contains("Keychain")
-            && rel.contains("SmartScreen")
-            && rel.contains("certutil -hashfile")
-            && rel.contains("shasum -a 256 -c"),
-        "the notes"
-    );
+    assert!(rel.contains("sha256sum -c %s.sha256") && rel.contains("There are no downloads for macOS and Windows in this release."), "the notes");
     // the checks and notes come first, the page last
     assert!(rel.find("release-notes.sh").unwrap() < rel.find("Attest the build").unwrap());
     // only `release` may write, and nothing is attested or published elsewhere
@@ -190,6 +186,32 @@ fn build_024_the_release_job_needs_the_builds_and_the_tests_attests_everything_a
     assert!(job(&wf, "bench").contains("contents: read") && !job(&wf, "bench").contains("contents: write"));
     assert_eq!(wf.matches("id-token: write").count(), 1);
     assert!(wf.contains("permissions: {}"));
+}
+
+// spec: BUILD-086
+#[test]
+fn build_086_no_macos_or_windows_file_can_reach_the_release() {
+    let wf = workflow();
+    let rel = job(&wf, "release");
+    // one artifact, by its name: a pattern or "all artifacts" would take one of another system that is ready early
+    assert_eq!(rel.matches("actions/download-artifact@").count(), 1);
+    let download = &rel[rel.find("actions/download-artifact@").unwrap()..rel.find("name: Name the release files").unwrap()];
+    assert!(download.contains("\n          name: shale-linux-x86_64\n          path: release/\n"), "{download}");
+    assert!(!download.contains("pattern:") && !download.contains("merge-multiple:") && !download.contains("artifact-ids:"), "{download}");
+    for name in ["macos-arm64", "windows-x86_64", ".dmg", "steps.files.outputs.macos", "steps.files.outputs.windows", "xattr", "SmartScreen", "certutil"] {
+        assert!(!rel.contains(name), "the release job names {name}");
+    }
+    assert!(job(&wf, "linux").contains("\n          name: shale-linux-x86_64\n          path: release/\n"), "the artifact it takes");
+}
+
+// spec: BUILD-086
+#[test]
+fn build_086_macos_windows_and_arm64_are_still_built_and_tested_and_stay_red() {
+    let wf = workflow();
+    for name in ["macos", "windows", "linux-arm64-tests", "macos-tests", "windows-tests"] {
+        let j = job(&wf, name);
+        assert!(!j.contains("continue-on-error: true\n    ") && !j.contains("\n    if:") && !j.contains("\n    needs:"), "{name} is not run as before: {j}");
+    }
 }
 
 // spec: BUILD-041
@@ -241,16 +263,53 @@ fn build_012_github_does_not_repeat_checks_that_ran_before() {
     let code: String = wf.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
     assert!(!code.contains("cargo clippy") && !code.contains("cargo fmt"), "land.sh and cross-check.sh run these before main");
     let linux = job(&wf, "linux");
-    assert!(!linux.contains("cargo test"), "Forgejo's build job tested this commit before the tag was mirrored");
+    assert!(!linux.contains("cargo test"), "`linux-tests` runs them beside the build (BUILD-082)");
     assert!(linux.contains("cargo build --profile dist --locked") && linux.contains("name: Package"), "the Linux build and download stay");
     assert!(linux.contains("check-release.sh"), "the release check stays");
     let tests = read(".github/workflows/tests.yml");
     assert!(job(&tests, "archive").contains("cargo nextest archive --release --locked"));
-    for name in ["macos", "windows"] {
+    // spec: BUILD-012 (ADR-0094): Forgejo builds nothing for a tag, so a release is tested here on every system
+    for name in ["linux", "linux-arm64", "macos", "windows"] {
         assert!(job(&wf, &format!("{name}-tests")).contains("uses: ./.github/workflows/tests.yml"), "{name} is tested nowhere else");
     }
-    let ci = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".forgejo/workflows/ci.yml")).unwrap();
-    assert!(ci.contains("cargo test --release --locked"), "the Forgejo build job tests the tagged commit");
+    assert!(job(&wf, "linux-arm64-tests").contains("runner: ubuntu-24.04-arm"), "Linux on arm64");
+}
+
+// spec: BUILD-085: every GitHub job that compiles prints the peak memory of its compilers, also when it failed
+#[test]
+fn build_085_the_compiling_jobs_report_the_memory_of_the_compiler() {
+    let (wf, tests) = (workflow(), read(".github/workflows/tests.yml"));
+    for (name, j) in [("linux", job(&wf, "linux")), ("macos", job(&wf, "macos")), ("windows", job(&wf, "windows")), ("bench", job(&wf, "bench")), ("archive", job(&tests, "archive"))] {
+        let compile = j.find("cargo build --profile dist").or_else(|| j.find("cargo nextest archive")).or_else(|| j.find("scripts/bench-github.sh")).expect("compiles");
+        assert!(j.find("scripts/peak-memory.sh start").is_some_and(|at| at < compile), "{name}: sampled from before the compiling");
+        let report = j.split("- name: ").find(|s| s.contains("scripts/peak-memory.sh report")).unwrap_or_else(|| panic!("{name}: no report"));
+        assert!(report.contains("if: always()"), "{name}: reported when the job failed too");
+    }
+    // two Linux runners call tests.yml in one run: the archives must not take each other's name
+    assert_eq!(tests.matches("name: tests-${{ runner.os }}-${{ runner.arch }}\n").count(), 2);
+}
+
+// spec: BUILD-087: the program and its test build are never compiled side by side, and the Linux runners have swap space before they compile
+// Break: take the step "Build the programs" or one of the swap steps out.
+#[test]
+fn build_087_the_programs_are_built_before_the_tests_and_linux_has_swap_space_first() {
+    let archive = job(&read(".github/workflows/tests.yml"), "archive");
+    let at = |j: &str, what: &str| j.find(what).unwrap_or_else(|| panic!("no `{what}`"));
+    let programs = at(&archive, "run: cargo build --release --locked --bins --examples\n");
+    assert!(programs < at(&archive, "run: cargo nextest archive --release --locked"), "the programs first");
+    assert!(at(&archive, "if: runner.os == 'Linux'\n        run: sudo sh scripts/runner-swap.sh") < programs);
+    let linux = job(&workflow(), "linux");
+    assert!(at(&linux, "sudo sh scripts/runner-swap.sh") < at(&linux, "cargo build --profile dist"));
+}
+
+// spec: BUILD-087: the swap script does nothing on a computer that is no runner
+// Break: take the look at GITHUB_ACTIONS out of scripts/runner-swap.sh (run this test only without rights of root then).
+#[cfg(unix)]
+#[test]
+fn build_087_the_swap_script_refuses_to_work_outside_github() {
+    let out = std::process::Command::new("sh").arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/runner-swap.sh")).env_remove("GITHUB_ACTIONS").output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty() && String::from_utf8_lossy(&out.stderr).contains("only for a runner"), "{out:?}");
 }
 
 fn read(path: &str) -> String {
@@ -259,7 +318,7 @@ fn read(path: &str) -> String {
 
 // spec: BUILD-039
 #[test]
-fn build_039_main_check_tests_macos_and_windows_on_pushes_of_main() {
+fn build_039_main_check_tests_every_system_on_pushes_of_main() {
     let mc = read(".github/workflows/main-check.yml");
     let code: String = mc.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
     assert!(code.contains("on:\n  push:\n    branches: [main]\n  workflow_dispatch:"), "main and by hand only");
@@ -270,18 +329,18 @@ fn build_039_main_check_tests_macos_and_windows_on_pushes_of_main() {
     assert!(!code.contains("cargo clippy") && !code.contains("cargo fmt"), "land.sh runs these");
     let build = workflow();
     // both call the same tests.yml (BUILD-081): the check keeps a cache, the release none
-    for (name, runner, total) in [("macos", "macos-latest", 3), ("windows", "windows-latest", 4)] {
+    for (name, runner, total) in [("linux", "ubuntu-24.04", 3), ("linux-arm64", "ubuntu-24.04-arm", 3), ("macos", "macos-latest", 3), ("windows", "windows-latest", 4)] {
         let shards = (1..=total).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
         let call = |cache: bool| format!("    permissions:\n      contents: read\n    uses: ./.github/workflows/tests.yml\n    with:\n      runner: {runner}\n      shards: '[{shards}]'\n      total: {total}\n      cache: {cache}\n");
         assert!(job(&mc, name).contains(&call(true)), "{name}: main-check.yml calls tests.yml");
         assert!(job(&build, &format!("{name}-tests")).contains(&call(false)), "{name}: build.yml calls tests.yml");
-        assert!(job(&build, name).contains("cargo build --profile dist --locked"), "{name}: the shipped build is the dist profile (BUILD-044)");
+        // the job runs for a push that is no release: a run on `main` tests, it is not skipped (FORGE-020)
+        assert!(job(&mc, name).contains("    if: needs.gate.outputs.skip != 'true'\n"), "{name}");
     }
     assert!(!code.contains("--profile dist"), "no dist build in the daily check (BUILD-083)");
-    let linux = job(&mc, "linux");
-    assert!(linux.contains("cargo build --release --locked") && linux.contains("cargo test --release --locked --no-run"), "Linux builds and warms its cache");
-    assert!(linux.contains("runs-on: ubuntu-22.04"), "the runner of build.yml's linux job");
-    assert!(!linux.contains("cargo test --release --locked\n"), "Linux tests ran on Forgejo");
+    for name in ["macos", "windows"] {
+        assert!(job(&build, name).contains("cargo build --profile dist --locked"), "{name}: the shipped build is the dist profile (BUILD-044)");
+    }
 }
 
 // spec: BUILD-081, BUILD-082: the tests are compiled once into a nextest archive and run in parts on other runners;
@@ -298,6 +357,10 @@ fn build_081_the_tests_run_from_one_archive_in_parts_and_report_every_failure() 
     assert!(!archive.contains(" -p ") && !archive.contains("--package") && !archive.contains("-E "), "nothing is filtered out");
     assert!(archive.contains("cargo test --release --locked --doc --no-fail-fast"), "doctests");
     assert!(archive.find("name: Keep the tests").unwrap() < archive.find("name: Doctests").unwrap(), "a failed doctest does not stop the other tests");
+    // Break: take the step out: on Ubuntu 24.04 no program starts in the sandbox
+    let (allow, tests) = (run.find("run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"), run.find("cargo nextest run"));
+    assert!(allow.expect("user namespaces are allowed") < tests.expect("the tests run"), "before the tests");
+    assert!(run.contains("libxkbcommon-x11-0 xvfb"), "the tests of a window under X11");
     assert!(run.contains("needs: archive") && run.contains("!cancelled() && needs.archive.outputs.archived == 'true'"));
     assert!(run.contains("fail-fast: false") && run.contains("--no-fail-fast") && run.contains("--profile github"));
     assert!(run.contains("--archive-file tests.tar.zst --extract-to \"$GITHUB_WORKSPACE\""), "the paths compiled into the tests exist on the runner");
@@ -311,6 +374,14 @@ fn build_081_the_tests_run_from_one_archive_in_parts_and_report_every_failure() 
         if let Ok(text) = fs::read_to_string(&manifest) {
             let id = text.lines().find_map(|l| l.strip_prefix("id = ")).expect("an id").trim().trim_matches('"').to_string();
             assert!(profile.contains(&format!("path = \"release/shale-source-{id}.toml\"")), "{id}: its manifest is not in the archive (.config/nextest.toml)");
+            // and its language files and icon pack, where its manifest names them (EXT-581, EXT-572)
+            let manifest: toml::Table = text.parse().expect("a manifest is TOML");
+            let pack = manifest.get("icon_pack");
+            let mut data: Vec<&str> = ["file", "licences"].iter().filter_map(|k| pack?.get(k)?.as_str()).collect();
+            data.extend(manifest.get("languages").map(|_| "i18n"));
+            for name in data {
+                assert!(profile.contains(&format!("path = \"release/shale-source-{id}.{name}\"")), "{id}: {name} is not in the archive (.config/nextest.toml)");
+            }
         }
     }
     assert!(profile.contains("path = \"release/shale-source-latex.sets\""), "the template sets");
@@ -365,14 +436,15 @@ fn build_018_every_part_of_the_tests_has_the_tools_the_tests_need() {
 fn build_039_the_check_keeps_its_cache_and_the_release_restores_none() {
     let (mc, build, tests) = (read(".github/workflows/main-check.yml"), workflow(), read(".github/workflows/tests.yml"));
     let pinned = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2";
-    let linux = job(&mc, "linux");
-    assert!(linux.contains(pinned) && linux.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"), "linux: only main saves");
-    // the tests of macOS and Windows keep a cache only when the caller asks: main saves it, and a run by hand on
+    for name in ["linux", "linux-arm64", "macos", "windows"] {
+        assert!(job(&mc, name).contains("cache: true"), "{name} keeps its cache");
+    }
+    // the tests of every system keep a cache only when the caller asks: main saves it, and a run by hand on
     // the trial branch saves into its own scope
     let archive = job(&tests, "archive");
     assert!(archive.contains(&format!("- uses: {pinned}\n        if: ${{{{ inputs.cache }}}}")), "only with `cache`");
     assert!(archive.contains("save-if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trial/batch-0.9.0') }}"));
-    assert_eq!((mc.matches("rust-cache@").count(), tests.matches("rust-cache@").count()), (1, 1));
+    assert_eq!((mc.matches("rust-cache@").count(), tests.matches("rust-cache@").count()), (0, 1));
     assert!(!job(&tests, "run").contains("cache"), "a part restores nothing but the archive");
     // FORGE-026: what a run saved is not built into a release
     assert_eq!(build.matches("rust-cache@").count() + build.matches("actions/cache").count(), 0);
@@ -430,13 +502,18 @@ fn build_016_mirror_needs_every_check_job_of_a_tag_push() {
         assert!(names.contains(&n.as_str()), "mirror needs `{n}`, which is no job of ci.yml");
     }
     for (name, cond, _) in &jobs {
+        // the heavy jobs run by hand only (FORGE-002, ADR-0094): a mirror that needed one would always be skipped
+        if ["build", "coverage", "env-tests"].contains(&name.as_str()) {
+            assert!(cond.contains("github.event_name == 'workflow_dispatch'") && !needs.contains(name), "{name} runs by hand only: {cond}");
+            continue;
+        }
         if name == "mirror" {
             continue;
         }
         assert!(!excludes_tag_push(cond), "job `{name}` does not run on a tag push (`if: {cond}`), so a mirror that needs it would be skipped");
         assert!(needs.contains(name), "mirror does not need `{name}`: a red `{name}` would not stop it (needs: {needs:?})");
     }
-    for expected in ["build", "unused-deps", "coverage", "env-tests"] {
+    for expected in ["unused-deps", "checks", "tested-here"] {
         assert!(needs.iter().any(|n| n == expected), "mirror must need `{expected}`");
     }
 }

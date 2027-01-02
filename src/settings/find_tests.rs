@@ -297,9 +297,10 @@ fn cfg_072_a_key_action_is_found_by_its_keys_and_the_jump_shows_its_row() {
     assert!(anchor::seen(&w.ctx).iter().any(|(i, r)| i == "key:global.next_pane" && r.width() > 100.0), "the row of the action is the anchor");
 }
 
-// spec: CFG-072
+// spec: CFG-072, CFG-073
 #[test]
 fn cfg_072_a_result_hidden_by_the_filter_of_the_keybindings_tab_clears_it() {
+    // the break: in `anchor::end` take the `scroll_to_rect` out
     let mut w = W::new("reveal", TALL);
     w.open(SettingsTab::Keybindings);
     w.key(Key::F, Modifiers::COMMAND);
@@ -311,7 +312,8 @@ fn cfg_072_a_result_hidden_by_the_filter_of_the_keybindings_tab_clears_it() {
     if let Some(Modal::Settings { find, tab, keys, .. }) = &mut w.app.modal {
         find.pick(&w.ctx, &hit, tab, keys, &w.app.keymap);
     }
-    w.frames(3);
+    // (the page scrolls to the row in some frames, the more the further down it is)
+    w.frames(30);
     assert_eq!(w.filter(), "", "the filter hid the row, so it is cleared");
     assert!(w.painted("Focus the next pane"));
     // a filter that shows the row stays

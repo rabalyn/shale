@@ -2,7 +2,8 @@
 # Shared by scripts/make-tag.sh (check tags, FORGE-013) and scripts/make-release.sh (releases,
 # FORGE-014), ADR-0018: work out the version, bump it on a branch from `origin/main`, land the
 # branch with scripts/land.sh, tag the landed merge and push the tag to Forgejo, whose CI then
-# checks it and, when green, sends `main` (and a release tag) on to GitHub (BUILD-016).
+# runs its light checks and, when green, sends `main` (and a release tag) on to GitHub (BUILD-016). The tag's message holds
+# the full check of the code, without which nothing is tagged (tested-here.sh, FORGE-042, ADR-0094).
 # Sourced, not run. Environment, for scripts/test-release.sh: RELEASE_REMOTE (default origin),
 # RELEASE_GH (the GitHub CLI, default gh), RELEASE_REPO (default rabalyn/shale), RELEASE_DATE
 # (the date of a changelog section, default today); LAND_* is passed on to land.sh. A release also
@@ -112,38 +113,91 @@ published_release() {
   PREV_PUBLISHED=$tag
 }
 
-# github_main_check <dry-run: yes|no>: GitHub's workflow main-check.yml (BUILD-039, ADR-0025) builds
-# and tests macOS and Windows for every push of `main` to GitHub, i.e. for every green check tag. A release
-# is stopped when its latest run (cancelled and skipped runs do not count: a newer push replaced them) is
-# red or still running, because a red macOS or Windows test would stop the release build there too
-# (#453). No run at all passes with a note (a repository that never had one). A gh that cannot answer
-# stops it as well; --ignore-github-check (RELEASE_IGNORE_GH_CHECK=yes) skips the whole check. A dry run
-# only says what it would do.
+# main_check_linux: reads the jobs of one main-check run (status, conclusion, name; tab-separated) and prints
+# `<verdict>\t<the Linux jobs that are not green>\t<the other red jobs>` (`-` for an empty list). Linux x86_64 are
+# the jobs of the called workflow `linux` (`linux / archive`, `linux / run (N)`), never `linux-arm64`.
+# Verdicts: green, red, pending (not finished, its test parts not all listed yet), skipped (every one), none.
+main_check_linux() {
+  awk -F '\t' '
+    function add(list, name) { return list == "" ? name : list ", " name }
+    $3 == "linux" || index($3, "linux / ") == 1 {
+      n++
+      if (index($3, "linux / run") == 1) parts++
+      if ($1 != "completed") { open++; next }
+      if ($2 == "success") ok++
+      else if ($2 == "skipped") skipped++
+      else if ($2 == "cancelled") { cancelled++; bad = add(bad, $3) }
+      else { failed++; bad = add(bad, $3) }
+      next
+    }
+    $2 == "failure" || $2 == "cancelled" || $2 == "timed_out" || $2 == "startup_failure" { other = add(other, $3) }
+    END {
+      if (failed) v = "red"
+      else if (cancelled) v = "cancelled"
+      else if (open) v = "pending"
+      else if (!n) v = "none"
+      else if (skipped == n) v = "skipped"
+      else if (ok == n) v = "green"
+      else v = "red"
+      print v "\t" (bad == "" ? "-" : bad) "\t" (other == "" ? "-" : other) "\t" parts + 0
+    }'
+}
+
+# github_main_check <dry-run: yes|no>: GitHub's workflow main-check.yml (BUILD-039, ADR-0025) tests `main`
+# for every green check tag. Only Linux x86_64 is released (ADR-0095), so a release is stopped by the jobs
+# of `linux` in its latest run alone: a red or unfinished one stops it, and so does a finished run that has
+# none or ran none (a release commit skips them). A red macOS, Windows or Linux arm64 job prints a note
+# and stops nothing. A cancelled or skipped run that has no finished Linux result was replaced by a newer
+# push and does not count. No run at all passes with a note (a repository that never had one). A gh that
+# cannot answer stops it as well; --ignore-github-check (RELEASE_IGNORE_GH_CHECK=yes) skips the whole
+# check. A dry run only says what it would do.
 github_main_check() {
-  local dry=$1 out status conclusion sha url msg=""
+  local dry=$1 out jobs id status conclusion sha url verdict bad other parts msg="" seen=no
   if [ "${RELEASE_IGNORE_GH_CHECK:-no}" = yes ]; then
     echo "note: --ignore-github-check: the main-check run on GitHub is not looked at"
     return 0
   fi
   if ! out=$("$GH" run list -R "$GH_REPO" --workflow main-check.yml --branch main --limit 10 \
-    --json status,conclusion,headSha,url -q '.[] | [.status, .conclusion, .headSha, .url] | @tsv'); then
-    msg="gh could not list the main-check runs of $GH_REPO (needed to see whether macOS and Windows pass on GitHub's main, BUILD-039); fix gh or say --ignore-github-check"
+    --json databaseId,status,conclusion,headSha,url \
+    -q '.[] | [.databaseId, .status, (if (.conclusion // "") == "" then "-" else .conclusion end), .headSha, .url] | @tsv'); then
+    msg="gh could not list the main-check runs of $GH_REPO (needed to see whether the Linux tests pass on GitHub's main, BUILD-039); fix gh or say --ignore-github-check"
   else
     # the latest run that was not replaced by a newer one decides
-    while IFS=$'\t' read -r status conclusion sha url; do
-      case $conclusion in cancelled | skipped) continue ;; esac
-      [ -n "$status" ] || continue
-      if [ "$status" != completed ]; then
-        msg="the main-check run of GitHub's main (${sha:0:7}) is still $status: $url; wait for it, or say --ignore-github-check"
-      elif [ "$conclusion" != success ]; then
-        msg="the latest main-check run of GitHub's main (${sha:0:7}) is $conclusion: $url; fix macOS or Windows first (a branch, landed, a new check tag), or say --ignore-github-check"
-      else
-        echo "GitHub's main-check is green for ${sha:0:7}"
-        return 0
+    while IFS=$'\t' read -r id status conclusion sha url; do
+      [ -n "$id" ] || continue
+      [ "$conclusion" != skipped ] || continue
+      if ! jobs=$("$GH" run view "$id" -R "$GH_REPO" --json jobs \
+        -q '.jobs[] | [.status, (if (.conclusion // "") == "" then "-" else .conclusion end), .name] | @tsv'); then
+        msg="gh could not list the jobs of the main-check run $url; fix gh or say --ignore-github-check"
+        break
       fi
+      IFS=$'\t' read -r verdict bad other parts < <(printf '%s\n' "$jobs" | main_check_linux)
+      # a cancelled run without a finished Linux result tells nothing
+      if [ "$conclusion" = cancelled ]; then
+        case $verdict in green | red) ;; *) continue ;; esac
+      fi
+      seen=yes
+      # in a run that goes on, the test parts are listed only after the tests are compiled
+      if [ "$status" != completed ] && [ "$verdict" = green ] && [ "$parts" = 0 ]; then verdict=pending; fi
+      [ "$other" = - ] || echo "note: red on GitHub's main (${sha:0:7}), which does not stop a release (ADR-0095): $other: $url"
+      case $verdict in
+        green)
+          echo "GitHub's main-check is green for ${sha:0:7} (Linux x86_64)"
+          return 0 ;;
+        red | cancelled) msg="the latest main-check run of GitHub's main (${sha:0:7}) is failure for Linux x86_64 ($bad): $url; fix it first (a branch, landed, a new check tag), or say --ignore-github-check" ;;
+        *)
+          if [ "$status" != completed ]; then
+            msg="the Linux x86_64 tests of GitHub's main (${sha:0:7}) are still $status: $url; wait for them, or say --ignore-github-check"
+          else
+            msg="the latest main-check run of GitHub's main (${sha:0:7}) ran no Linux x86_64 test (a release commit skips them): $url; make a check tag, or say --ignore-github-check"
+          fi ;;
+      esac
       break
     done <<< "$out"
-    [ -n "$msg" ] || { echo "note: GitHub has no main-check run yet"; return 0; }
+    if [ -z "$msg" ] && [ "$seen" = no ]; then
+      echo "note: GitHub has no main-check run yet"
+      return 0
+    fi
   fi
   if [ "$dry" = yes ]; then
     echo "(--dry-run) a release would stop here: $msg"
@@ -314,6 +368,16 @@ size_report() {
   fi
 }
 
+# released_ids_note <commit> (--dry-run, SHAPE-004): how many shape ids a release would add to the list, or why it would stop
+released_ids_note() {
+  local out
+  if out=$(bash "$LIB_DIR/released-shape-ids.sh" added "$1" 2>&1); then
+    echo "(--dry-run) $out"
+  else
+    echo "(--dry-run) the release would stop here: $out"
+  fi
+}
+
 # tag_and_push <kind: check|release> <version> <issue|""> <dry-run: yes|no>
 # The whole run of FORGE-013 / FORGE-014 once the version is known.
 # extension_version_check <commit>: the web clipper extension (extension/) has a higher manifest version than in the last
@@ -332,14 +396,29 @@ extension_version_check() {
   die "the extension changed since v$last but its version in extension/manifest.json is $new (v$last had $old): raise it, a store takes an upload only with a higher version"
 }
 
-# coverage_record_check <kind> <commit> <dry-run: yes|no> (DEV-128, #979): the CI job `coverage` fails a tag when the total line coverage is
-# more than 0.5 points below the baseline, which has stopped releases after the tag was made. So no tag is made, and nothing changed, unless
+# coverage_record_check <kind> <commit> <dry-run: yes|no> (DEV-128, #979): the total line coverage may not be more than
+# 0.5 points below the baseline, and no CI job of a tag measures it (ADR-0094). So no tag is made, and nothing changed, unless
 # scripts/coverage-check.sh holds a passed check for the code of the commit (a land.sh that measured made it; the hash of the code ignores the
 # version, the changelog and documents, so the version bump of this very run keeps it valid). A dry run only says it.
 coverage_record_check() {
   local out
   if out=$(bash "$LIB_DIR/coverage-check.sh" passed "$2" 2>&1); then
     echo "$out"
+    return 0
+  fi
+  if [ "$3" = yes ]; then
+    echo "(--dry-run) the $1 would stop here: $out"
+    return 0
+  fi
+  die "$out; nothing was changed or tagged"
+}
+
+# tested_record_check <kind> <commit> <dry-run: yes|no> (FORGE-042): no tag without a full check on this computer of what the tag
+# will hold; scripts/tested-here.sh writes the proof into the tag. A dry run only says it.
+tested_record_check() {
+  local out
+  if out=$(bash "$LIB_DIR/tested-here.sh" message "$2" 2>&1); then
+    echo "full check: $(sed -n 's/^Tested-Commit: //p' <<< "$out")"
     return 0
   fi
   if [ "$3" = yes ]; then
@@ -362,6 +441,7 @@ tag_and_push() {
   local main prev
   main=$(git rev-parse "refs/remotes/$REMOTE/main")
   coverage_record_check "$kind" "$main" "$dry"
+  tested_record_check "$kind" "$main" "$dry"
   if [ "$(version_at "$main")" = "$v" ]; then
     # the bump of an earlier run landed but was not tagged (its check failed, #348): tag it now
     echo "$kind tag: $tag (the version $v is on $REMOTE/main already, an earlier run landed it without a tag; this run checks and tags $(git rev-parse --short "$main"))"
@@ -385,6 +465,7 @@ tag_and_push() {
   if [ "$kind" = release ]; then extension_version_check "$main"; fi
   echo "$kind tag: $tag"
   if [ "$dry" = yes ]; then
+    [ "$kind" != release ] || released_ids_note "$main"
     echo "(--dry-run: nothing was changed)"
     return 0
   fi
@@ -407,6 +488,8 @@ tag_and_push() {
   set_version "$wt" "$v"
   if [ "$kind" = release ]; then
     merge_changelog "$wt" "$v" "${RELEASE_DATE:-$(date +%F)}"
+    # the ids of the shipped shapes stay for good (SHAPE-004): in the release commit, so the landing's tests check them
+    (cd "$wt" && bash "$LIB_DIR/released-shape-ids.sh" write "$v") || die "the released shape ids could not be written (see above); nothing was landed or tagged"
     # the performance of the release: stored, compared with the last release, and in the release commit (BUILD-034)
     if [ "${BENCH_SKIP:-no}" != yes ]; then
       # a flagged time regression is measured again by the step (#408); its numbers go into the release issue
@@ -450,11 +533,13 @@ tag_and_push() {
   fi
 
   git fetch -q "$REMOTE"
-  merge=$(git log --merges --format='%H %P' "$base..refs/remotes/$REMOTE/main" | awk -v c="$bump_commit" '$3 == c { print $1 }' | head -n 1)
+  merge=$(git log --merges --format='%H %P' "$base..refs/remotes/$REMOTE/main" | awk -v c="$bump_commit" '$3 == c && !n++ { print $1 }')
   [ -n "$merge" ] || die "the landed merge of $branch is not on $REMOTE/main"
   # land.sh commits the lines-of-code report on top of the merge (DEV-045): the tag goes on that
   # commit, the tip of what was landed, which also names the merge it counted
-  tip=$(git rev-list --first-parent --reverse "$merge..refs/remotes/$REMOTE/main" | head -n 1)
+  # the whole list first (#1837): `| head` kills git on a long one, and pipefail then ends the script before the tag
+  tip=$(git rev-list --first-parent --reverse "$merge..refs/remotes/$REMOTE/main")
+  tip=${tip%%$'\n'*}
   if [ -n "$tip" ] && [ "$(git rev-parse "$tip^")" = "$merge" ] && [[ $(git log -1 --format=%s "$tip") == "no-issue: lines-of-code report for "*" (DEV-045)" ]]; then
     merge=$tip
   fi
@@ -495,11 +580,10 @@ docs/changelog-pending/ still has files in the landed commit (landed while this 
   fi
   git worktree remove --force "$chk"
   CLEAN_WT=""
-  if [ "$kind" = release ]; then
-    git tag -a "$tag" -m "Shale $v" "$merge"
-  else
-    git tag -a "$tag" -m "Shale $v (check tag, FORGE-013)" "$merge"
-  fi
+  local proof subject="Shale $v"
+  [ "$kind" = release ] || subject="Shale $v (check tag, FORGE-013)"
+  proof=$(bash "$LIB_DIR/tested-here.sh" message "$merge") || die "$tag was not tagged (FORGE-042, see above)"
+  git tag -a "$tag" -m "$subject" -m "$proof" "$merge"
   git push -q "$REMOTE" "refs/tags/$tag"
   cleanup
   echo "tagged $(git rev-parse --short "$merge") as $tag and pushed the tag to $REMOTE"

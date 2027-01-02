@@ -5,6 +5,7 @@
 
 use super::state::AddonsState;
 use super::target::Target;
+use crate::extension::texts;
 use shale_source_protocol::Manifest;
 use std::path::PathBuf;
 
@@ -52,8 +53,21 @@ impl Store {
 
     /// The manifest of the installed version of `id`, when there is one and it reads.
     pub fn manifest_of(&self, id: &str) -> Option<Manifest> {
+        let (text, package) = self.manifest_text(id)?;
+        texts::read_manifest(&text, &package).ok()
+    }
+
+    /// [`Store::manifest_of`] with its labels in English; none for one without texts of its own (LANG-028).
+    pub fn english_manifest_of(&self, id: &str) -> Option<Manifest> {
+        let (text, package) = self.manifest_text(id)?;
+        texts::english_manifest(&text, &package)
+    }
+
+    /// The text of the manifest of the installed version of `id` and the files of its package.
+    fn manifest_text(&self, id: &str) -> Option<(String, texts::Package)> {
         let version = self.state().ok()?.installed.get(id)?.clone();
-        let text = crate::fsutil::read_small_to_string(self.program_dir(id, &version).join("manifest.toml"), 256 << 10)?;
-        toml::from_str(&text).ok()
+        let dir = self.program_dir(id, &version);
+        let text = crate::fsutil::read_small_to_string(dir.join("manifest.toml"), 256 << 10)?;
+        Some((text, texts::Package::downloaded(dir, id)))
     }
 }

@@ -1,0 +1,371 @@
+format = 1
+name = "DTP CrossPoint 108 4K"
+title = "4K scaling presentation matrix"
+description = "Presentation matrix with DTP ports and audio processing."
+role = "matrix"
+keywords = ["dtp", "crosspoint", "matrix"]
+source = "Specifications DTP CrossPoint 4K Series, 5794-D22; DTP CrossPoint 4K brochure rev. F (article numbers, rear views); panel drawing dtpcp4k108.gif (media.extron.com/public/product/panel/img/dtpcp4k108.gif)"
+body = "box"
+
+[[variants]]
+article = "60-1381-01"
+
+[[ports]]
+id = "hdmi-in-1"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "hdmi-in-2"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 2"
+
+[[ports]]
+id = "hdmi-in-3"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 3"
+
+[[ports]]
+id = "hdmi-in-4"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 4"
+
+[[ports]]
+id = "hdmi-in-5"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 5"
+
+[[ports]]
+id = "hdmi-in-6"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 6"
+
+[[ports]]
+id = "tp-in-7"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP/XTP in 7"
+modes = ["xtp"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-in-8"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP/XTP in 8"
+modes = ["xtp"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-in-9"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP/XTP in 9"
+modes = ["xtp"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-in-10"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP/XTP in 10"
+modes = ["xtp"]
+protocol = "DTP"
+
+[[ports]]
+id = "audio-in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "audio-in-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 2"
+
+[[ports]]
+id = "audio-in-3"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 3"
+
+[[ports]]
+id = "audio-in-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 4"
+
+[[ports]]
+id = "audio-in-5"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 5"
+
+[[ports]]
+id = "audio-in-6"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 6"
+
+[[ports]]
+id = "mic-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 1"
+
+[[ports]]
+id = "mic-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 2"
+
+[[ports]]
+id = "mic-3"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 3"
+
+[[ports]]
+id = "mic-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 4"
+
+[[ports]]
+id = "hdmi-out-1"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 1"
+
+[[ports]]
+id = "hdmi-out-2"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 2"
+
+[[ports]]
+id = "hdmi-out-3"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 3"
+
+[[ports]]
+id = "hdmi-out-4"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 4"
+
+[[ports]]
+id = "hdmi-out-5a"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 5A"
+
+[[ports]]
+id = "hdmi-out-6a"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 6A"
+
+[[ports]]
+id = "tp-out-5b"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP/XTP/HDBT out 5B"
+modes = ["xtp", "hdbaset"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-out-6b"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP/XTP/HDBT out 6B"
+modes = ["xtp", "hdbaset"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-out-7"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP/XTP/HDBT out 7"
+modes = ["xtp", "hdbaset"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-out-8"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP/XTP/HDBT out 8"
+modes = ["xtp", "hdbaset"]
+protocol = "DTP"
+
+[[ports]]
+id = "audio-out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 1"
+
+[[ports]]
+id = "audio-out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 2"
+
+[[ports]]
+id = "audio-out-3"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 3"
+
+[[ports]]
+id = "audio-out-4"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 4"
+
+[[ports]]
+id = "spdif-out"
+kind = "audio-digital"
+dir = "out"
+side = "right"
+label = "S/PDIF out"
+
+[[ports]]
+id = "rs232-in-7"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, in 7"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-in-8"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, in 8"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-in-9"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, in 9"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-in-10"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, in 10"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-out-5b"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, out 5B"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-out-6b"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, out 6B"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-out-7"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, out 7"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-out-8"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, out 8"
+modes = ["ir"]
+
+[[ports]]
+id = "dmp-exp"
+kind = "other"
+dir = "both"
+side = "bottom"
+label = "DMP EXP"
+
+[[ports]]
+id = "rs232-remote"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 remote"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN control"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

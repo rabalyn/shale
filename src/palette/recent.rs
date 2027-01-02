@@ -42,7 +42,8 @@ impl Recent {
         let Ok(text) = serde_json::to_string(&self.0) else { return };
         let dir = path.parent().unwrap_or(Path::new(""));
         let base = if path.starts_with(root) { root } else { dir };
-        let written = crate::fsutil::ensure_no_links(base, &path).and_then(|()| std::fs::create_dir_all(dir)).and_then(|()| crate::fsutil::write_atomic_in(base, &path, text.as_bytes()));
+        let written =
+            crate::vault::place::check(root).and_then(|()| crate::fsutil::ensure_no_links(base, &path)).and_then(|()| crate::fsutil::make_dirs_for(root, dir)).and_then(|()| crate::fsutil::write_atomic_in(base, &path, text.as_bytes()));
         if let Err(e) = written {
             tracing::warn!("palette: the recent commands were not saved: {e}");
         }

@@ -1,9 +1,12 @@
 //! Every `// spec:` comment names spec rows that exist, no row ID is used twice (DEV-014, DEV-023),
 //! every test an IS NOW row names exists (DEV-033) and carries the row's ID (DEV-039).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// The marker, spelled in two parts so this file's own text is not taken for a comment.
 const MARK: &str = concat!("// ", "spec:");
@@ -262,11 +265,12 @@ fn source_tree(root: &Path) -> Vec<(String, String)> {
     paths.iter().map(|p| (p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(p).unwrap())).collect()
 }
 
-/// Whether `text` defines `<keyword> <name>` (`fn` or `mod`) as a whole word.
-fn defines(text: &str, keyword: &str, name: &str) -> bool {
+/// Whether `line` defines `<keyword> <name>` (`fn`, `def`, `mod`) as a whole word, or, when `name`
+/// is only the start of the defined name (`prefix`), starts one that way.
+fn defines(line: &str, keyword: &str, name: &str, prefix: bool) -> bool {
     let is_ident = |c: char| c.is_alphanumeric() || c == '_';
     let needle = format!("{keyword} {name}");
-    text.match_indices(&needle).any(|(at, _)| !text[..at].ends_with(is_ident) && !text[at + needle.len()..].starts_with(is_ident))
+    line.match_indices(&needle).any(|(at, _)| !line[..at].ends_with(is_ident) && (prefix || !line[at + needle.len()..].starts_with(is_ident)))
 }
 
 /// The directory part of a path, and `a/b/../c` folded to `a/c`.
@@ -284,41 +288,10 @@ fn join_path(dir: &str, rel: &str) -> String {
     parts.join("/")
 }
 
-/// The files that make up the module a file declares: the file itself, the files below its module
-/// folder (`x.rs` ⇒ `x/…`; `x/mod.rs`, `main.rs`, `lib.rs` ⇒ their own folder) and the files its
-/// `#[path = "…"]` attributes pull in.
-fn module_files<'a>(tree: &'a [(String, String)], file: &str) -> Vec<&'a (String, String)> {
-    let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
-    let folder = match name {
-        "mod.rs" | "main.rs" | "lib.rs" => format!("{dir}/"),
-        _ => format!("{dir}/{}/", name.trim_end_matches(".rs")),
-    };
-    let own = tree.iter().find(|(p, _)| p == file);
-    let mut out: Vec<&(String, String)> = own.into_iter().collect();
-    out.extend(tree.iter().filter(|(p, _)| p != file && p.starts_with(&folder)));
-    if let Some((_, text)) = own {
-        for line in text.lines() {
-            let Some(rest) = line.trim_start().strip_prefix("#[path = \"") else { continue };
-            let Some((rel, _)) = rest.split_once('"') else { continue };
-            let target = join_path(dir, rel);
-            out.extend(tree.iter().filter(|(p, _)| *p == target));
-        }
-    }
-    out
-}
-
-/// The files a path of a Test cell names: every file whose path is it or ends with `/` and it
-/// (`tests/x.rs`, `scripts/y.sh`, `tex/book.rs` ⇒ `src/pdf/tex/book.rs`), with `x/mod.rs` for `x.rs`.
-/// A name shared by two folders (`format.rs`) names both.
-fn named_files<'a>(tree: &'a [(String, String)], file: &str) -> Vec<&'a str> {
-    let as_mod = file.strip_suffix(".rs").map(|stem| format!("{stem}/mod.rs"));
-    tree.iter().filter(|(p, _)| [Some(file), as_mod.as_deref()].into_iter().flatten().any(|n| p == n || p.ends_with(&format!("/{n}")))).map(|(p, _)| p.as_str()).collect()
-}
-
-/// Whether a test is named by a line of its own in a macro invocation (`name: "pub", En;`) in a
-/// file that defines a `macro_rules!`: the macro writes its `fn`.
-fn defined_by_macro(text: &str, name: &str) -> bool {
-    text.contains("macro_rules!") && text.lines().any(|l| l.trim_start().strip_prefix(name).is_some_and(|rest| rest.starts_with(':')))
+/// Whether a line of a macro invocation names a test (`name: "pub", En;`): in a file that defines a
+/// `macro_rules!`, the macro writes its `fn`.
+fn macro_line(line: &str, name: &str) -> bool {
+    line.trim_start().strip_prefix(name).is_some_and(|rest| rest.starts_with(':'))
 }
 
 /// Whether `text` has a `fn` (or a Python `def`) whose name starts with `start`.
@@ -326,34 +299,170 @@ fn has_fn_starting(text: &str, start: &str) -> bool {
     ["fn ", "def "].iter().any(|keyword| text.match_indices(keyword).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') && text[at + keyword.len()..].starts_with(start)))
 }
 
+/// Whether `line` defines what a reference names: the `fn`, `def` or `mod` `name`, or the line of a
+/// macro invocation (`macros`: the file defines a `macro_rules!`); with `prefix`, a `fn` or `def`
+/// that starts with `name`.
+fn names_it(line: &str, macros: bool, name: &str, prefix: bool) -> bool {
+    defines(line, "fn", name, prefix) || defines(line, "def", name, prefix) || (!prefix && (defines(line, "mod", name, false) || (macros && macro_line(line, name))))
+}
+
+/// A line of the tree: the number of its file, and of the line in it.
+type Place = (usize, usize);
+
+/// The sources with one index, built in one pass: a reference is looked up, not searched for in all
+/// of them again. The index only says where a name may be defined; the rules are checked on those
+/// lines.
+struct Tree<'a> {
+    files: &'a [(String, String)],
+    lines: Vec<Vec<&'a str>>,
+    /// The number of the file of a path.
+    paths: HashMap<&'a str, usize>,
+    /// The files with a last path part, in the order of the tree.
+    bases: HashMap<&'a str, Vec<usize>>,
+    /// The lines with `fn `, `def ` or `mod ` before a name, by that name.
+    names: BTreeMap<&'a str, Vec<Place>>,
+    /// Whether a file defines a `macro_rules!`.
+    macros: Vec<bool>,
+    /// The lines `name: …` of those files, by that name.
+    macro_names: HashMap<&'a str, Vec<Place>>,
+    /// The files of the module of a file, worked out when first asked for.
+    modules: Vec<OnceLock<Vec<usize>>>,
+    /// The text of a file in lower case, made when first asked for.
+    lower: Vec<OnceLock<String>>,
+    /// The number of lines a rule was checked on (DEV-130: the work is counted, not timed).
+    looked: AtomicUsize,
+}
+
+/// The name characters at the start of `text`.
+fn leading_name(text: &str) -> &str {
+    &text[..text.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(text.len())]
+}
+
+fn last_part(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, last)| last)
+}
+
+impl<'a> Tree<'a> {
+    fn new(files: &'a [(String, String)]) -> Self {
+        let mut tree = Tree {
+            files,
+            lines: files.iter().map(|(_, text)| text.lines().collect()).collect(),
+            paths: HashMap::new(),
+            bases: HashMap::new(),
+            names: BTreeMap::new(),
+            macros: files.iter().map(|(_, text)| text.contains("macro_rules!")).collect(),
+            macro_names: HashMap::new(),
+            modules: files.iter().map(|_| OnceLock::new()).collect(),
+            lower: files.iter().map(|_| OnceLock::new()).collect(),
+            looked: AtomicUsize::new(0),
+        };
+        for (f, (path, _)) in files.iter().enumerate() {
+            tree.paths.entry(path).or_insert(f);
+            tree.bases.entry(last_part(path)).or_default().push(f);
+            for (n, &line) in tree.lines[f].iter().enumerate() {
+                for keyword in ["fn ", "def ", "mod "] {
+                    for (at, _) in line.match_indices(keyword) {
+                        tree.names.entry(leading_name(&line[at + keyword.len()..])).or_default().push((f, n));
+                    }
+                }
+                let start = line.trim_start();
+                let name = leading_name(start);
+                if tree.macros[f] && start[name.len()..].starts_with(':') {
+                    tree.macro_names.entry(name).or_default().push((f, n));
+                }
+            }
+        }
+        tree
+    }
+
+    /// The lines where `name` (with `prefix`, a name that starts with it) may be defined.
+    fn places<'t>(&'t self, name: &'t str, prefix: bool) -> impl Iterator<Item = Place> + 't {
+        let named = self.names.range::<str, _>((Bound::Included(name), Bound::Unbounded));
+        let named = named.take_while(move |(found, _)| if prefix { found.starts_with(name) } else { **found == name });
+        let made = if prefix { None } else { self.macro_names.get(name) };
+        named.flat_map(|(_, places)| places).chain(made.into_iter().flatten()).copied()
+    }
+
+    /// The line of a place, to check a rule on it.
+    fn line(&self, (f, n): Place) -> &'a str {
+        self.looked.fetch_add(1, Ordering::Relaxed);
+        self.lines[f][n]
+    }
+
+    /// The files a path of a Test cell names: every file whose path is it or ends with `/` and it
+    /// (`tests/x.rs`, `scripts/y.sh`, `tex/book.rs` ⇒ `src/pdf/tex/book.rs`), with `x/mod.rs` for
+    /// `x.rs`. A name shared by two folders (`format.rs`) names both.
+    fn named_files(&self, file: &str) -> Vec<usize> {
+        let as_mod = file.strip_suffix(".rs").map(|stem| format!("{stem}/mod.rs"));
+        let wanted: Vec<&str> = [Some(file), as_mod.as_deref()].into_iter().flatten().collect();
+        let mut found: Vec<usize> = wanted.iter().filter_map(|n| self.bases.get(last_part(n))).flatten().copied().collect();
+        found.sort_unstable();
+        found.dedup();
+        found.retain(|&f| wanted.iter().any(|n| self.files[f].0 == *n || self.files[f].0.ends_with(&format!("/{n}"))));
+        found
+    }
+
+    /// The files that make up the module a file declares: the file itself, the files below its module
+    /// folder (`x.rs` ⇒ `x/…`; `x/mod.rs`, `main.rs`, `lib.rs` ⇒ their own folder) and the files its
+    /// `#[path = "…"]` attributes pull in.
+    fn module_files(&self, f: usize) -> &[usize] {
+        self.modules[f].get_or_init(|| {
+            let file = self.files[f].0.as_str();
+            let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+            let folder = match name {
+                "mod.rs" | "main.rs" | "lib.rs" => format!("{dir}/"),
+                _ => format!("{dir}/{}/", name.trim_end_matches(".rs")),
+            };
+            let mut out = vec![f];
+            out.extend((0..self.files.len()).filter(|&o| self.files[o].0 != file && self.files[o].0.starts_with(&folder)));
+            for line in &self.lines[f] {
+                let Some(rest) = line.trim_start().strip_prefix("#[path = \"") else { continue };
+                let Some((rel, _)) = rest.split_once('"') else { continue };
+                out.extend(self.paths.get(join_path(dir, rel).as_str()));
+            }
+            out
+        })
+    }
+
+    /// The files of the modules of all files a path names.
+    fn searched(&self, named: &[usize]) -> HashSet<usize> {
+        named.iter().flat_map(|&f| self.module_files(f)).copied().collect()
+    }
+
+    fn lower(&self, f: usize) -> &str {
+        self.lower[f].get_or_init(|| self.files[f].1.to_ascii_lowercase())
+    }
+}
+
 /// `Ok` when the reference resolves, else what is wrong: `file missing`, or `no fn or mod <name>
 /// in <files>`. A path reference needs `fn <name>` or `mod <name>` in the named file or the module
 /// it declares (`name*`: a `fn` starting with `name`); a file reference needs the file; a bare name
 /// needs `fn <name>` anywhere in the tree, or some `fn` starting with it.
-fn resolve(tree: &[(String, String)], reference: &TestRef) -> Result<(), String> {
+fn resolve(tree: &Tree, reference: &TestRef) -> Result<(), String> {
     match reference {
         TestRef::File(file) => {
-            if named_files(tree, file).is_empty() {
+            if tree.named_files(file).is_empty() {
                 Err("file missing".to_string())
             } else {
                 Ok(())
             }
         }
         TestRef::InFile { file, name, prefix } => {
-            let named = named_files(tree, file);
+            let named = tree.named_files(file);
             if named.is_empty() {
                 return Err("file missing".to_string());
             }
-            let searched: Vec<&(String, String)> = named.iter().flat_map(|f| module_files(tree, f)).collect();
-            let found = |text: &str| if *prefix { has_fn_starting(text, name) } else { defines(text, "fn", name) || defines(text, "def", name) || defines(text, "mod", name) || defined_by_macro(text, name) };
-            if searched.iter().any(|(_, text)| found(text)) {
+            let searched = tree.searched(&named);
+            let found = |place: Place| if *prefix { has_fn_starting(tree.line(place), name) } else { names_it(tree.line(place), tree.macros[place.0], name, false) };
+            if tree.places(name, *prefix).any(|place| searched.contains(&place.0) && found(place)) {
                 return Ok(());
             }
             let star = if *prefix { "*" } else { "" };
+            let named: Vec<&str> = named.iter().map(|&f| tree.files[f].0.as_str()).collect();
             Err(format!("no fn or mod {name}{star} in {}", named.join(", ")))
         }
         TestRef::Bare(name) => {
-            if tree.iter().any(|(_, text)| has_fn_starting(text, name)) {
+            if tree.places(name, true).any(|place| has_fn_starting(tree.line(place), name)) {
                 Ok(())
             } else {
                 Err(format!("no fn named or starting with {name} in src/ or tests/"))
@@ -363,7 +472,7 @@ fn resolve(tree: &[(String, String)], reference: &TestRef) -> Result<(), String>
 }
 
 /// The problems of the Test cells of the IS NOW rows in `(file, text)` spec files, one line each.
-fn unresolved_tests(tree: &[(String, String)], specs: &[(&str, &str)]) -> Vec<String> {
+fn unresolved_tests(tree: &Tree, specs: &[(&str, &str)]) -> Vec<String> {
     let mut bad = Vec::new();
     for (_, text) in specs {
         for (id, cell) in is_now_rows(text) {
@@ -408,14 +517,6 @@ fn ids_above(lines: &[&str], at: usize) -> Vec<String> {
     ids
 }
 
-/// The lines of `text` where `<keyword> <name>` is defined (`fn`, `mod`), or, when `name` is the
-/// start of a function (`prefix`), where a `fn` starting with it is.
-fn definition_lines(text: &str, keyword: &str, name: &str, prefix: bool) -> Vec<usize> {
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
-    let needle = format!("{keyword} {name}");
-    text.lines().enumerate().filter(|(_, line)| line.match_indices(&needle).any(|(at, _)| !line[..at].ends_with(is_ident) && (prefix || !line[at + needle.len()..].starts_with(is_ident)))).map(|(n, _)| n).collect()
-}
-
 /// The name a definition line defines (`pub fn name(…)`, `mod name {`, a macro line `name: …`).
 fn defined_name(line: &str) -> &str {
     let l = line.trim_start();
@@ -423,47 +524,37 @@ fn defined_name(line: &str) -> &str {
     &l[..l.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(l.len())]
 }
 
-/// Whether the definitions of a reference in `text` carry the row `id`: the name has it, or a
-/// `// spec:` comment above lists it. For a macro that writes the function the line with the name
-/// counts.
-fn definition_carries(text: &str, reference: &TestRef, id: &str) -> bool {
-    let lines: Vec<&str> = text.lines().collect();
-    let (name, prefix) = match reference {
-        TestRef::InFile { name, prefix, .. } => (name.as_str(), *prefix),
-        TestRef::Bare(name) => (name.as_str(), true),
-        TestRef::File(_) => return false,
-    };
-    let mut at: Vec<usize> = definition_lines(text, "fn", name, prefix);
-    at.extend(definition_lines(text, "def", name, prefix));
-    if !prefix {
-        at.extend(definition_lines(text, "mod", name, false));
-        if defined_by_macro(text, name) {
-            at.extend(lines.iter().enumerate().filter(|(_, l)| l.trim_start().strip_prefix(name).is_some_and(|rest| rest.starts_with(':'))).map(|(n, _)| n));
-        }
-    }
-    at.iter().any(|&n| name_carries(defined_name(lines[n]), id) || ids_above(&lines, n).iter().any(|i| i == id))
+/// Whether the definition at `place` of a reference to `name` carries the row `id`: the name has
+/// it, or a `// spec:` comment above lists it. For a macro that writes the function the line with the
+/// name counts.
+fn definition_carries(tree: &Tree, place: Place, name: &str, prefix: bool, id: &str) -> bool {
+    let line = tree.line(place);
+    names_it(line, tree.macros[place.0], name, prefix) && (name_carries(defined_name(line), id) || ids_above(&tree.lines[place.0], place.1).iter().any(|i| i == id))
 }
 
-/// Whether a text mentions the row `id` (in a comment or a name), for a whole file or script.
-fn mentions(text: &str, id: &str) -> bool {
+/// Whether a text in lower case mentions the row `id` (in a comment or a name), for a whole file or
+/// script.
+fn mentions(lower: &str, id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    let lower = text.to_ascii_lowercase();
     [id.clone(), id.replace('-', "_")].iter().any(|form| lower.match_indices(form.as_str()).any(|(at, _)| !lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric()) && !lower[at + form.len()..].starts_with(|c: char| c.is_ascii_digit())))
 }
 
 /// Whether the test a resolved reference names carries the row `id` (see `definition_carries`; a
 /// whole file or script mentions it somewhere).
-fn carries_id(tree: &[(String, String)], reference: &TestRef, id: &str) -> bool {
+fn carries_id(tree: &Tree, reference: &TestRef, id: &str) -> bool {
     match reference {
-        TestRef::File(file) => named_files(tree, file).iter().any(|f| tree.iter().any(|(p, text)| p == f && mentions(text, id))),
-        TestRef::InFile { file, .. } => named_files(tree, file).iter().flat_map(|f| module_files(tree, f)).any(|(_, text)| definition_carries(text, reference, id)),
-        TestRef::Bare(_) => tree.iter().any(|(_, text)| definition_carries(text, reference, id)),
+        TestRef::File(file) => tree.named_files(file).iter().any(|&f| mentions(tree.lower(f), id)),
+        TestRef::InFile { file, name, prefix } => {
+            let searched = tree.searched(&tree.named_files(file));
+            tree.places(name, *prefix).any(|place| searched.contains(&place.0) && definition_carries(tree, place, name, *prefix, id))
+        }
+        TestRef::Bare(name) => tree.places(name, true).any(|place| definition_carries(tree, place, name, true, id)),
     }
 }
 
 /// The references of IS NOW rows that resolve (DEV-033) but are not about their row: one line each,
 /// `ID: reference`. References that do not resolve are left to `unresolved_tests`.
-fn tests_without_their_id(tree: &[(String, String)], specs: &[(&str, &str)]) -> Vec<String> {
+fn tests_without_their_id(tree: &Tree, specs: &[(&str, &str)]) -> Vec<String> {
     let mut bad = Vec::new();
     for (_, text) in specs {
         for (id, cell) in is_now_rows(text) {
@@ -498,17 +589,25 @@ fn allowlist_entries(text: &str) -> Vec<&str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
 }
 
+/// The sources of this repository, read and indexed once per test run.
+fn real_tree() -> &'static Tree<'static> {
+    static FILES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    static TREE: OnceLock<Tree<'static>> = OnceLock::new();
+    TREE.get_or_init(|| Tree::new(FILES.get_or_init(|| source_tree(Path::new(env!("CARGO_MANIFEST_DIR"))))))
+}
+
+/// The spec files of this repository (`read_specs`), read once per test run.
+fn real_specs() -> &'static [(String, String)] {
+    static SPECS: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    SPECS.get_or_init(|| read_specs(Path::new(env!("CARGO_MANIFEST_DIR"))))
+}
+
 // spec: DEV-039
 #[test]
 fn dev_039_every_test_a_spec_row_names_is_about_that_row() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut paths = Vec::new();
-    files(&root.join("docs/spec"), "md", &mut paths);
-    paths.sort();
-    let texts: Vec<(String, String)> = paths.iter().map(|p| (p.display().to_string(), fs::read_to_string(p).unwrap())).collect();
-    let specs: Vec<(&str, &str)> = texts.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
-    let tree = source_tree(root);
-    let found = tests_without_their_id(&tree, &specs);
+    let specs: Vec<(&str, &str)> = real_specs().iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
+    let found = tests_without_their_id(real_tree(), &specs);
     let allow_text = fs::read_to_string(root.join(ALLOWLIST)).unwrap();
     let allowed = allowlist_entries(&allow_text);
     let new: Vec<&String> = found.iter().filter(|f| !allowed.contains(&f.as_str())).collect();
@@ -538,6 +637,7 @@ fn dev_039_a_test_carries_its_row_by_name_or_by_a_spec_comment_above_it() {
     .iter()
     .map(|(p, t)| (p.to_string(), t.to_string()))
     .collect();
+    let tree = Tree::new(&tree);
     let file = |n: &str| TestRef::InFile { file: "a.rs".into(), name: n.into(), prefix: false };
     let ok = |r: &TestRef, id: &str| carries_id(&tree, r, id);
     assert!(ok(&file("by_comment"), "KEY-001"));
@@ -572,17 +672,12 @@ fn dev_039_the_allowlist_is_read_without_comments() {
 // spec: DEV-033
 #[test]
 fn dev_033_every_test_a_spec_row_names_exists() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut paths = Vec::new();
-    files(&root.join("docs/spec"), "md", &mut paths);
-    paths.sort();
-    let texts: Vec<(String, String)> = paths.iter().map(|p| (p.display().to_string(), fs::read_to_string(p).unwrap())).collect();
-    let specs: Vec<(&str, &str)> = texts.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
+    let specs: Vec<(&str, &str)> = real_specs().iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
     let rows = specs.iter().map(|(_, t)| is_now_rows(t).len()).sum::<usize>();
     assert!(rows > 500, "the IS NOW rows are read ({rows})");
-    let tree = source_tree(root);
-    assert!(tree.len() > 100, "the sources are read ({})", tree.len());
-    let bad = unresolved_tests(&tree, &specs);
+    let tree = real_tree();
+    assert!(tree.files.len() > 100, "the sources are read ({})", tree.files.len());
+    let bad = unresolved_tests(tree, &specs);
     assert!(bad.is_empty(), "tests that spec rows name and that do not exist ({}):\n{}", bad.len(), bad.join("\n"));
 }
 
@@ -624,7 +719,8 @@ fn dev_033_references_are_read_from_a_test_cell() {
 // spec: DEV-033
 #[test]
 fn dev_033_a_path_resolves_in_its_file_its_child_files_and_a_path_attribute() {
-    let tree = fixture_tree();
+    let files = fixture_tree();
+    let tree = Tree::new(&files);
     let file = |f: &str, n: &str| TestRef::InFile { file: f.to_string(), name: n.to_string(), prefix: false };
     assert_eq!(resolve(&tree, &file("media.rs", "plays_a_clip")), Ok(()));
     assert_eq!(resolve(&tree, &file("media.rs", "nested_case")), Ok(()), "a function of an inline module");
@@ -652,7 +748,8 @@ fn dev_033_a_path_resolves_in_its_file_its_child_files_and_a_path_attribute() {
 // spec: DEV-033
 #[test]
 fn dev_033_a_bare_name_is_a_function_or_the_start_of_one() {
-    let tree = fixture_tree();
+    let files = fixture_tree();
+    let tree = Tree::new(&files);
     assert_eq!(resolve(&tree, &TestRef::Bare("plays_a_clip".into())), Ok(()));
     assert_eq!(resolve(&tree, &TestRef::Bare("dev_999".into())), Ok(()), "a cargo test filter");
     assert_eq!(resolve(&tree, &TestRef::Bare("dev_999_second".into())), Ok(()));
@@ -682,7 +779,7 @@ fn dev_033_a_cell_without_a_test_starts_with_an_allowed_word() {
                 | A-005 | Rule | SHOULD BE | `x.rs` | `gone.rs::nothing` |\n\
                 | A-006 | Rule with | a bar | IS NOW ⚠ | `x.rs` | `gone.rs::nothing` |\n";
     assert_eq!(
-        unresolved_tests(&fixture_tree(), &[("a.md", spec)]),
+        unresolved_tests(&Tree::new(&fixture_tree()), &[("a.md", spec)]),
         [
             "A-003: no test named and the cell starts with none of [\"process\", \"CI\", \"untested\"]: free text",
             "A-004: dev_998 (no fn named or starting with dev_998 in src/ or tests/)",
@@ -690,6 +787,32 @@ fn dev_033_a_cell_without_a_test_starts_with_an_allowed_word() {
             "A-006: gone.rs::nothing (file missing)",
         ]
     );
+}
+
+/// The lines checked to resolve and to carry the references to all of `count` files with one test
+/// each.
+#[cfg(test)]
+fn lines_looked_at(count: usize) -> usize {
+    let files: Vec<(String, String)> = (0..count).map(|i| (format!("src/m{i}.rs"), format!("// spec: DEV-033\n#[test]\nfn case_{i}_of_all() {{}}\n"))).collect();
+    let tree = Tree::new(&files);
+    for i in 0..count {
+        let name = format!("case_{i}_of_all");
+        let in_file = TestRef::InFile { file: format!("m{i}.rs"), name: name.clone(), prefix: false };
+        for reference in [in_file, TestRef::Bare(name)] {
+            assert_eq!(resolve(&tree, &reference), Ok(()));
+            assert!(carries_id(&tree, &reference, "DEV-033"));
+        }
+    }
+    tree.looked.load(Ordering::Relaxed)
+}
+
+// spec: DEV-033, DEV-130
+#[test]
+fn dev_033_a_reference_is_looked_up_not_searched_for_in_every_file() {
+    // the break: in `Tree::places`, give every line of every file instead of the lines of the name
+    // (`(0..self.lines.len()).flat_map(|f| (0..self.lines[f].len()).map(move |n| (f, n)))`)
+    let (few, many) = (lines_looked_at(50), lines_looked_at(100));
+    assert_eq!((few, many), (200, 400), "one line per reference and check, however many files there are");
 }
 
 // ---- DEV-096: spec IDs in test names exist, `untested` says why ----
@@ -751,14 +874,12 @@ fn read_specs(root: &Path) -> Vec<(String, String)> {
 // spec: DEV-096
 #[test]
 fn dev_096_every_test_name_with_a_spec_id_names_an_existing_row() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let texts = read_specs(root);
-    let rows: BTreeSet<&str> = texts.iter().flat_map(|(_, t)| rows_in(t)).collect();
+    let rows: BTreeSet<&str> = real_specs().iter().flat_map(|(_, t)| rows_in(t)).collect();
     let areas = area_prefixes(&rows);
     let mut bad = Vec::new();
     let mut seen = 0;
     // this file's own fixtures name rows that do not exist on purpose (`dev_999_…`)
-    for (file, text) in source_tree(root).iter().filter(|(f, _)| f.ends_with(".rs") && f != "tests/spec_refs.rs") {
+    for (file, text) in real_tree().files.iter().filter(|(f, _)| f.ends_with(".rs") && f != "tests/spec_refs.rs") {
         seen += text.lines().filter(|l| l.contains("fn ") && l.contains('_')).count();
         bad.extend(test_names_with_unknown_ids(file, text, &rows, &areas));
     }
@@ -786,9 +907,7 @@ fn dev_096_a_test_name_is_read_for_its_spec_id() {
 // spec: DEV-096
 #[test]
 fn dev_096_every_untested_row_says_why() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let texts = read_specs(root);
-    let specs: Vec<(&str, &str)> = texts.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
+    let specs: Vec<(&str, &str)> = real_specs().iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
     let bad = untested_without_reason(&specs);
     assert!(bad.is_empty(), "rows marked `untested` with no reason ({}): write why after the word, in at least three words\n{}", bad.len(), bad.join("\n"));
 

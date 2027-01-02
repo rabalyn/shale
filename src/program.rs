@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 mod brokered;
+pub use brokered::bases as socket_bases;
 /// The mark of a brokered command on Windows, which the trampoline takes out of the program's environment (#1250).
 #[cfg(windows)]
 pub use brokered::RUN_VAR as BROKER_RUN_VAR;

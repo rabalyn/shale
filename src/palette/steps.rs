@@ -19,6 +19,9 @@ pub enum Step {
     Choice { label: String, options: Vec<String>, header: String, footer: String },
     /// A fuzzy list of the folders of the vault, `start` selected while the field is empty (PAL-013).
     Folder { label: String, start: PathBuf },
+    /// A fuzzy list of `rows` with more than a name each (PAL-046); Enter answers with [`Answer::Choice`], the index of the selected one in `rows`. The
+    /// rows marked `later` are listed only while something is typed, below all the others and under the line `later_title`.
+    List { label: String, rows: Vec<Row>, later_title: String },
     /// A repeated question for people (PAL-041, TPL-089): a fuzzy list of `people` (the names of the person notes; the ones in `picked`
     /// are left out) and free text for a name that is in none. Enter answers with the name picked or typed, or with nothing on an empty
     /// field, which ends the question; the handler asks again after each name, with `picked` grown by it.
@@ -28,10 +31,22 @@ pub enum Step {
     Event { label: String, list: EventList },
 }
 
+/// One line of a [`Step::List`] (PAL-046). The typed text is matched against `label` and `detail`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub label: String,
+    /// shown dimmer after the label
+    pub detail: String,
+    /// shown at the right end of the line; empty: nothing
+    pub right: String,
+    /// listed only while something is typed, below the rows that are not
+    pub later: bool,
+}
+
 impl Step {
     pub fn label(&self) -> &str {
         match self {
-            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } | Step::Person { label, .. } | Step::Event { label, .. } => label,
+            Step::Text { label, .. } | Step::Choice { label, .. } | Step::Folder { label, .. } | Step::List { label, .. } | Step::Person { label, .. } | Step::Event { label, .. } => label,
         }
     }
 }
@@ -120,7 +135,7 @@ impl Palette {
         let in_field = match &active.step {
             Step::Text { default, .. } => typed && open.text != *default,
             Step::Person { .. } => typed,
-            Step::Choice { .. } | Step::Folder { .. } | Step::Event { .. } => false,
+            Step::Choice { .. } | Step::Folder { .. } | Step::List { .. } | Step::Event { .. } => false,
         };
         if in_field {
             lines.push(format!("{}: {}", active.step.label(), open.text));

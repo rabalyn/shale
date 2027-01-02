@@ -5,7 +5,7 @@
 
 use super::Failure;
 use crate::busy::Cancel;
-use crate::git::{Git, Out};
+use crate::git::{transfer, Git, Out};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -16,7 +16,20 @@ pub(super) fn run(git: &Git, dir: &Path, args: &[&OsStr], cancel: &Cancel) -> Re
 
 /// [`run`], and a failed command is an error with git's own message.
 pub(super) fn ok(git: &Git, dir: &Path, args: &[&OsStr], cancel: &Cancel) -> Result<Out, Failure> {
-    let o = run(git, dir, args, cancel)?;
+    checked(run(git, dir, args, cancel)?, args)
+}
+
+/// `git args…` that talks to the target (`ls-remote`, `push`), which never runs in the repository itself (SEC-121); a failed one is an error.
+pub(super) fn remote(git: &Git, dir: &Path, args: &[&OsStr], cancel: &Cancel) -> Result<Out, Failure> {
+    checked(transfer::run_until(git, dir, args, cancel).map_err(Failure::Error)?.ok_or(Failure::Cancelled)?, args)
+}
+
+/// [`remote`] for one address of the target, not the first one.
+pub(super) fn remote_at(git: &Git, dir: &Path, address: &str, args: &[&OsStr], cancel: &Cancel) -> Result<Out, Failure> {
+    checked(transfer::run_at(git, dir, address, args, cancel).map_err(Failure::Error)?.ok_or(Failure::Cancelled)?, args)
+}
+
+fn checked(o: Out, args: &[&OsStr]) -> Result<Out, Failure> {
     if o.ok {
         return Ok(o);
     }

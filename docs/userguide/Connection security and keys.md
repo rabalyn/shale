@@ -63,6 +63,7 @@ For you this changes nothing to set up: the same servers, the same questions abo
 
   A server on your local network needs https.
 - **The TeX installer** (the install and update of TeX Live) has no network of its own on Linux and macOS: it downloads with curl through the helper, only from the one mirror that Shale picked. On Windows it keeps its own network: its tools are scripts there, which Shale cannot run in the container.
+- **Withdrawn certificates.** The certificate of a server is always checked: who signed it, its name and its dates. Whether it was withdrawn before its time is a separate question, which each system handles its own way. On Linux, curl and git do not ask it. On Windows they refuse a certificate that the system knows as withdrawn; when the system cannot find out, which is usual here because the programs have no network of their own, they connect. For macOS Shale's developers have not tested it.
 - **Windows works the same way.** curl and git run in Shale's container on Windows with no network of their own and reach the internet only through the helper, as on Linux and macOS. One thing is missing there still: git over **ssh** has no network on Windows (Git's ssh cannot run in the container), so a remote with an `ssh://` or `git@…:` address fails with a message that says so; use its https address instead (#1257).
 
 # The log of connections

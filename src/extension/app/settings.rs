@@ -9,6 +9,7 @@ use crate::addon_settings::{self, schema, Section};
 use crate::extension::package::installer::Installer;
 use crate::registry::Registry;
 use serde_json::Value;
+use shale_source_protocol::Manifest;
 use std::collections::BTreeMap;
 
 /// The sections of the installed add-ons and the reasons of those that have none.
@@ -24,9 +25,8 @@ impl Settings {
         let mut settings = Settings::default();
         for shipped in installer.installed() {
             let Some(manifest) = installer.manifest(&shipped.id) else { continue };
-            let Some(mut schema) = manifest.settings_schema else { continue };
-            describe(&mut schema, &addon_settings::addon_name(manifest.name.as_deref(), &shipped.id));
-            match schema::section_of(&shipped.id, &schema) {
+            let Some(section) = section_from(&shipped.id, manifest) else { continue };
+            match section {
                 Ok(section) => {
                     settings.sections.insert(shipped.id, section);
                 }
@@ -59,6 +59,13 @@ impl Settings {
     pub fn refusal(&self, id: &str) -> Option<&str> {
         self.refused.get(id).map(String::as_str)
     }
+}
+
+/// The section of the `settings_schema` of add-on `id`, or why it has none; none for a manifest without a schema.
+pub fn section_from(id: &str, manifest: Manifest) -> Option<Result<Section, String>> {
+    let mut schema = manifest.settings_schema?;
+    describe(&mut schema, &addon_settings::addon_name(manifest.name.as_deref(), id));
+    Some(schema::section_of(id, &schema))
 }
 
 /// A schema that says nothing about itself is described with the add-on's name (EXT-232), where the id would be written else.

@@ -163,6 +163,8 @@ pub struct State {
     pub month: Option<MonthGeom>,
     pub hours: Option<HoursGeom>,
     pub lane: Option<LaneGeom>,
+    /// drawn where the keys are not this view's (CAL-040)
+    pub keys_elsewhere: bool,
 }
 
 fn clock_text(start: i64, end: i64) -> String {

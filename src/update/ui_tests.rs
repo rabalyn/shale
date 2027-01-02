@@ -45,8 +45,8 @@ impl T {
 
     /// Frames, with a rest between them, until `done`.
     fn settle(&mut self, done: impl Fn(&T) -> bool) {
-        let start = std::time::Instant::now();
-        while start.elapsed() < Duration::from_secs(10) {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             self.hl.frames(&mut self.app, 2);
             if done(self) {
                 self.hl.frames(&mut self.app, 3);
@@ -174,8 +174,8 @@ fn upd_019_quitting_the_window_starts_the_new_program_after_everything_is_saved(
     eframe::App::on_exit(&mut t.app);
     assert!(t.app.update.restart.is_none(), "on_exit used the wish");
     // the program starts after on_exit returns: wait (bounded, generous for a loaded machine) for what it wrote
-    let start = std::time::Instant::now();
-    while std::fs::read_to_string(&started).map_or(true, |t| t.trim().is_empty()) && start.elapsed() < Duration::from_secs(30) {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::fs::read_to_string(&started).map_or(true, |t| t.trim().is_empty()) && std::time::Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
     }
     let written = std::fs::read_to_string(&started).unwrap_or_default();

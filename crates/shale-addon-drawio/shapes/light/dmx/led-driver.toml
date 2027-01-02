@@ -1,0 +1,58 @@
+format = 1
+name = "LED driver"
+description = "Powers LED strips under DMX control."
+role = "other"
+picture = "driver"
+way = "support"
+keywords = ["led"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dmx-in"
+kind = "dmx"
+dir = "in"
+side = "left"
+label = "DMX in"
+
+[[ports]]
+id = "dmx-thru"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "Thru"
+
+[[ports]]
+id = "led-1"
+kind = "power"
+dir = "out"
+side = "right"
+label = "LED out 1"
+
+[[ports]]
+id = "led-2"
+kind = "power"
+dir = "out"
+side = "right"
+label = "LED out 2"
+
+[[ports]]
+id = "led-3"
+kind = "power"
+dir = "out"
+side = "right"
+label = "LED out 3"
+
+[[ports]]
+id = "led-4"
+kind = "power"
+dir = "out"
+side = "right"
+label = "LED out 4"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

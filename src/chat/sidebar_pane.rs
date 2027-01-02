@@ -92,9 +92,9 @@ pub fn status(ui: &mut Ui, a: &AccountRt) {
     // what the account has unread by the rooms' settings (CHAT-171)
     let unread = a.rooms.badge();
     let unread = if unread.is_empty() { String::new() } else { format!(" · {} unread", unread.text()) };
-    ui.label(RichText::new(format!("{} · {}{unread}", a.info.display_name, a.sync().label())).size(12.0).color(if matches!(a.sync(), SyncState::Error(_)) { pal.link_missing } else { pal.muted }));
+    ui.label(RichText::new(format!("{} · {}{unread}", a.info.display_name, a.sync().label())).color(if matches!(a.sync(), SyncState::Error(_)) { pal.link_missing } else { pal.muted }));
     if a.info.trust != TrustState::Verified && a.problem.is_none() {
-        ui.add(egui::Label::new(RichText::new(a.info.trust.label()).size(12.0).color(pal.warn)).wrap());
+        ui.add(egui::Label::new(RichText::new(a.info.trust.label()).color(pal.warn)).wrap());
     }
 }
 
@@ -113,7 +113,7 @@ pub fn filter_box(ui: &mut Ui, id: egui::Id, text: &mut String, key: &str, rects
 fn room_badge(ui: &mut Ui, mode: NotifyMode, b: Badge, rects: &mut Vec<(String, Rect)>, room: &str) {
     let pal = theme::palette();
     if !b.is_empty() {
-        let text = RichText::new(b.text()).size(11.5);
+        let text = RichText::new(b.text()).small();
         ui.label(if b.mentions > 0 { text.color(pal.warn).bold() } else { text.color(pal.muted) });
     }
     if mode == NotifyMode::Mute {
@@ -173,7 +173,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                     }
                     let when = super::item_ui::activity(r.last_activity);
                     if !when.is_empty() {
-                        ui.label(RichText::new(when).size(11.0).color(theme::palette().faint));
+                        ui.label(RichText::new(when).color(theme::palette().faint));
                     }
                     resp
                 });
@@ -192,7 +192,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
 
 /// The right-click menu of a room (CHAT-461), in the tab's list and in the sidebar: what it asks for goes to `cx.asks`.
 fn room_menu(resp: &egui::Response, chat: &ChatRef, notify: (NotifyMode, Option<NotifyMode>), favourite: aui::Favourite, rects: &mut Vec<(String, Rect)>, cx: &mut ListCx) {
-    resp.context_menu(|ui| {
+    crate::clickable::menu_key::context_menu(resp, false, |ui| {
         let entry = cx.entries.iter().find(|e| e.id == chat.account);
         let folder = cx.archive.room_dir(chat);
         let facts = aui::ListFacts {

@@ -1,0 +1,7 @@
+format = 1
+name = "Rack"
+description = "A cabinet for rack devices."
+role = "rack"
+keywords = ["cabinet"]
+source = "General shape, not a product"
+body = "box"

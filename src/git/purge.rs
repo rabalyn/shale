@@ -27,6 +27,7 @@ pub mod earlier_disk;
 pub mod earlier_state;
 pub mod earlier_words;
 mod local;
+mod loose;
 mod objects;
 pub mod open;
 mod recovery;
@@ -409,12 +410,14 @@ fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
 /// The one lock of the read-change-write of the queue: the window (a Delete, a deletion that arrives) and the job of the purge (`done`) are two threads of one process.
 static QUEUE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Add what `r` says to a queued entry of the same deletion: the values of a second answer for the same message join the first (the union), and the earliest time of an answer
-/// stays.
+/// Add what `r` says to a queued entry of the same deletion: the values of a second answer for the same message join the first (the union), so do the copies, the files and the
+/// block ids that a later look found (a saved file that stayed while a drive was away goes only then, CHAT-586), and the earliest time of an answer stays.
 fn join(entry: &mut Redaction, r: &Redaction) {
-    for v in &r.blocks {
-        if !entry.blocks.contains(v) {
-            entry.blocks.push(v.clone());
+    for (have, new) in [(&mut entry.blocks, &r.blocks), (&mut entry.also, &r.also), (&mut entry.files, &r.files), (&mut entry.block_ids, &r.block_ids)] {
+        for v in new {
+            if !have.contains(v) {
+                have.push(v.clone());
+            }
         }
     }
     entry.answered = match (entry.answered, r.answered) {
@@ -1023,10 +1026,20 @@ fn run_checked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction],
     Ok(Outcome::Left { paths: refused, remains, rest: Box::new(out) })
 }
 
-/// The store of held-back files (SYNC-249) loses the same as the vault's own history. It has no remote, so it needs no consent.
+/// The store of held-back files (SYNC-249) loses the same as the vault's own history, and so does what lies in the vault's own repository outside of every history (CHAT-590). Neither has a
+/// remote, so they need no consent.
 fn held_too(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cancel: &Cancel, out: Outcome, remains: &mut Vec<Remain>) -> Result<Outcome, String> {
     // (a run that waits for consent changes nothing; the one with it cleans both)
-    let held = super::history::held::find(repo).filter(|_| !matches!(out, Outcome::NeedsConsent(_)));
+    if matches!(out, Outcome::NeedsConsent(_)) {
+        return Ok(out);
+    }
+    let held = super::history::held::find(repo);
+    // (before the store is cleaned: it says what the files of the deletions were, also to the run after one that was cut off here)
+    if repo.git_dir.is_none() {
+        // (a history that was rewritten already is never said to be stopped with nothing changed)
+        let _watch = matches!(out, Outcome::Clean).then(|| control::watch(cancel));
+        merge_remains(remains, &loose::sweep(repo, held.as_ref(), tree, reds)?);
+    }
     let Some(held) = held else { return Ok(out) };
     let (there, more) = run_usable(&held, opts, tree, reds, &Consent::No, cancel, None)?;
     merge_remains(remains, &more);
@@ -1191,7 +1204,7 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         }
         let lease = format!("--force-with-lease=refs/heads/{branch}:{tip}");
         let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        let push = repo.run(&os(&["push", "--quiet", &lease, REMOTE, &spec]))?;
+        let push = super::transfer::push(&repo.git, &repo.vault, &[lease.as_ref()], spec.as_ref())?;
         if push.ok {
             Ok(())
         } else {
@@ -1520,6 +1533,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             add.extend(super::WHOLE_VAULT.iter().map(OsString::from));
             add.extend(super::temp_excludes().into_iter().map(OsString::from));
             repo.ok(&add)?;
+            super::drives::check_staged(&repo.git, &repo.vault)?;
             if !repo.ok(&os(&["diff", "--cached", "--name-only", "-z"]))?.stdout.is_empty() {
                 let mut c = ident.clone();
                 c.extend(os(&["commit", "--quiet", "--no-verify", "-m", &opts.message(why, super::history::Reason::Sync)]));
@@ -1728,6 +1742,24 @@ pub struct Adopted {
 #[cfg(test)]
 mod rule_tests {
     use super::*;
+
+    // spec: CHAT-586
+    #[test]
+    fn chat_586_a_file_that_a_later_look_found_joins_the_queued_deletion_and_a_run_that_did_not_know_it_leaves_the_entry() {
+        // the break: let `join` take the blocks only: the file is gone from the vault and stays in every version of the history
+        let d = test_dir::TestDir::new("purge-join-files");
+        let at_first = Redaction { note: "Chat/Day.md".into(), event_id: "$e:x".into(), ..Default::default() };
+        let later = Redaction { also: vec![".trash/Day.md".into()], files: vec!["z_media/pic.png".into()], ..at_first.clone() };
+        queue(&d, at_first.clone()).unwrap();
+        queue(&d, later.clone()).unwrap();
+        queue(&d, later.clone()).unwrap();
+        queue(&d, at_first.clone()).unwrap();
+        assert_eq!(pending(&d), std::slice::from_ref(&later), "one entry, nothing twice and nothing lost");
+        done(&d, &[at_first], 5).unwrap();
+        assert_eq!(pending(&d), std::slice::from_ref(&later), "the run started before the file was known");
+        done(&d, &[later], 6).unwrap();
+        assert!(pending(&d).is_empty());
+    }
 
     // spec: CHAT-563
     #[test]

@@ -225,7 +225,7 @@ mod fake {
         let rx = crate::jobs::spawn(move || detect(Some(&data), Some(&path)), || {});
         assert!(rx.try_recv().is_err(), "starting the job returns while the probe still runs");
         std::fs::write(&gate, "").unwrap();
-        let d = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap().unwrap();
+        let d = rx.recv_timeout(test_dir::HANG_GUARD).unwrap().unwrap();
         assert!(d.system.is_ok());
     }
 }

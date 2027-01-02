@@ -38,7 +38,7 @@ pub struct TabCtx {
     pub feed: Option<FeedRef>,
     /// the account and feed shown last (from the settings)
     pub last: Option<(String, String)>,
-    /// plain keys (the `.` key) may be used: no dialog is open
+    /// the keys are this tab's: no dialog is open and its pane has the focus (NAV-032)
     pub keys: bool,
     /// the open vault: a picture path typed in the compose box may start here (SOC-053)
     pub vault: Option<std::path::PathBuf>,
@@ -180,7 +180,7 @@ fn thumb(ui: &mut Ui, cx: &mut Cx, key: String, m: &super::Media, cell: Vec2, na
         _ => cell,
     };
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-    let resp = crate::clickable::pointer(resp);
+    let resp = crate::clickable::ringed(ui, resp);
     let radius = CornerRadius::same(6);
     ui.painter().rect_filled(r, radius, theme::palette().bg_primary);
     match &tex {
@@ -195,7 +195,7 @@ fn thumb(ui: &mut Ui, cx: &mut Cx, key: String, m: &super::Media, cell: Vec2, na
             } else {
                 "loading…"
             };
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, word, crate::fonts::font(12.0), theme::palette().faint);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, word, theme::body_font(), theme::palette().faint);
         }
     }
     if matches!(m.kind, MediaKind::Video | MediaKind::Gifv) {
@@ -204,13 +204,13 @@ fn thumb(ui: &mut Ui, cx: &mut Cx, key: String, m: &super::Media, cell: Vec2, na
         ui.painter().circle_filled(c, 22.0, Color32::from_black_alpha(150));
         ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-6.0, -10.0), c + Vec2::new(-6.0, 10.0), c + Vec2::new(11.0, 0.0)], Color32::WHITE, Stroke::NONE));
         let tag = if m.kind == MediaKind::Gifv { "GIF" } else { "VIDEO" };
-        let g = ui.painter().layout_no_wrap(tag.into(), crate::fonts::font(10.5), Color32::WHITE);
+        let g = ui.painter().layout_no_wrap(tag.into(), theme::mark_font(), Color32::WHITE);
         let box_ = Rect::from_min_size(r.left_bottom() + Vec2::new(6.0, -6.0 - g.size().y - 4.0), g.size() + Vec2::new(8.0, 4.0));
         ui.painter().rect_filled(box_, CornerRadius::same(3), Color32::from_black_alpha(160));
         ui.painter().galley(box_.min + Vec2::new(4.0, 2.0), g, Color32::WHITE);
     }
     if !m.alt.trim().is_empty() {
-        let g = ui.painter().layout_no_wrap("ALT".into(), crate::fonts::font(10.0), Color32::WHITE);
+        let g = ui.painter().layout_no_wrap("ALT".into(), theme::mark_font(), Color32::WHITE);
         let box_ = Rect::from_min_size(r.right_bottom() - Vec2::new(g.size().x + 14.0, g.size().y + 10.0), g.size() + Vec2::new(8.0, 4.0));
         ui.painter().rect_filled(box_, CornerRadius::same(3), Color32::from_black_alpha(160));
         ui.painter().galley(box_.min + Vec2::new(4.0, 2.0), g, Color32::WHITE);
@@ -369,7 +369,7 @@ fn quote_actions(ui: &mut Ui, cx: &mut Cx, q: &Post, idx: usize, show_thread: bo
             ui.ctx().copy_text(q.url.clone());
         }
         let (a, b) = if q.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
-        ui.label(RichText::new(format!("· {} {a} · {} {b} · {} replies", q.boost_count, q.like_count, q.reply_count)).size(crate::fonts::px(11.0)).color(theme::palette().faint));
+        ui.label(RichText::new(format!("· {} {a} · {} {b} · {} replies", q.boost_count, q.like_count, q.reply_count)).color(theme::palette().faint));
     });
     (hit.act.is_some() || hit.save || hit.thread.is_some()).then_some(hit)
 }
@@ -377,7 +377,7 @@ fn quote_actions(ui: &mut Ui, cx: &mut Cx, q: &Post, idx: usize, show_thread: bo
 /// The two texts of the counts of a post: the replies, and the boosts and favourites.
 fn count_texts(p: &Post) -> [RichText; 2] {
     let (a, b) = if p.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
-    [format!("{} replies", p.reply_count), format!("· {} {a} · {} {b}", p.boost_count, p.like_count)].map(|t| RichText::new(t).size(crate::fonts::px(11.5)))
+    [format!("{} replies", p.reply_count), format!("· {} {a} · {} {b}", p.boost_count, p.like_count)].map(RichText::new)
 }
 
 /// The room the counts of a post need on a row.
@@ -461,7 +461,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
         }
         if let Some(b) = &p.reposted_by {
             let word = if p.network == Network::Mastodon { "boosted" } else { "reposted" };
-            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("🔁 {} {word}", b.name())).size(crate::fonts::px(12.0)).color(theme::palette().muted)));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("🔁 {} {word}", b.name())).color(theme::palette().muted)));
             ui.add_space(2.0);
         }
         ui.horizontal(|ui| {
@@ -469,18 +469,18 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.horizontal(|ui| {
-                    if crate::text_select::link(ui, egui::Label::new(RichText::new(p.author.name()).bold().size(crate::fonts::px(14.5)).color(theme::palette().text_strong))).on_hover_text("Open the profile").clicked() {
+                    if crate::text_select::link(ui, egui::Label::new(RichText::new(p.author.name()).bold().color(theme::palette().text_strong))).on_hover_text("Open the profile").clicked() {
                         open_web(&p.author.profile_url);
                     }
                     let age = age_text(p.created_at, cx.now);
                     if !age.is_empty() {
-                        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("· {age}")).size(crate::fonts::px(12.5)).color(theme::palette().muted))).on_hover_text(crate::import::local_stamp(p.created_at, false));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("· {age}")).color(theme::palette().muted))).on_hover_text(crate::import::local_stamp(p.created_at, false));
                     }
                     if p.reply_to.is_some() {
-                        crate::text_select::label(ui, egui::Label::new(RichText::new("· reply").size(crate::fonts::px(12.5)).color(theme::palette().faint)));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new("· reply").color(theme::palette().faint)));
                     }
                 });
-                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("@{}", p.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted)));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("@{}", p.author.handle)).color(theme::palette().muted)));
             });
         });
         // a notification about a person: nothing but the person (SOC-078)
@@ -495,7 +495,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             open_body = shown;
             inset(ui, |ui| {
                 ui.horizontal(|ui| {
-                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Content warning: {cw}")).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Content warning: {cw}")).color(theme::palette().text)).wrap());
                 });
                 if cx.rec(format!("cw:{idx}"), ui.small_button(if shown { "Hide" } else { "Show" })).clicked() {
                     if shown {
@@ -526,13 +526,13 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
             if let Some(q) = &p.quote {
                 inset(ui, |ui| {
-                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} @{}", q.author.name(), q.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted)));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} @{}", q.author.name(), q.author.handle)).color(theme::palette().muted)));
                     let text = crate::html_markdown::plain_text(&q.text_markdown);
                     if !text.is_empty() {
-                        crate::text_select::label(ui, egui::Label::new(RichText::new(short(&text, 280)).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(short(&text, 280)).color(theme::palette().text)).wrap());
                     }
                     if !q.media.is_empty() {
-                        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} attachment{}", q.media.len(), if q.media.len() == 1 { "" } else { "s" })).size(crate::fonts::px(12.0)).color(theme::palette().faint)));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} attachment{}", q.media.len(), if q.media.len() == 1 { "" } else { "s" })).color(theme::palette().faint)));
                     }
                     if let Some(h) = quote_actions(ui, cx, q, idx, show_thread) {
                         on_quote = true;
@@ -543,13 +543,13 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
             if let Some(c) = &p.link_card {
                 let r = inset(ui, |ui| {
-                    crate::text_select::label(ui, egui::Label::new(RichText::new(short(if c.title.trim().is_empty() { &c.url } else { &c.title }, 120)).strong().size(crate::fonts::px(13.5)).color(theme::palette().text_strong)).wrap());
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(short(if c.title.trim().is_empty() { &c.url } else { &c.title }, 120)).strong().color(theme::palette().text_strong)).wrap());
                     if !c.description.trim().is_empty() {
-                        crate::text_select::label(ui, egui::Label::new(RichText::new(short(&c.description, 200)).size(crate::fonts::px(12.5)).color(theme::palette().muted)).wrap());
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(short(&c.description, 200)).color(theme::palette().muted)).wrap());
                     }
-                    crate::text_select::label(ui, egui::Label::new(RichText::new(crate::http_curl::host_of(&c.url)).size(crate::fonts::px(11.5)).color(theme::palette().faint)));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(crate::http_curl::host_of(&c.url)).color(theme::palette().faint)));
                 });
-                if r.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&c.url).clicked() {
+                if crate::clickable::ringed(ui, r.interact(Sense::click())).on_hover_text(&c.url).clicked() {
                     open_web(&c.url);
                 }
                 ui.add_space(4.0);
@@ -747,11 +747,11 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
         // no account yet
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.25);
-            ui.label(RichText::new("Read your feeds here").size(crate::fonts::px(24.0)).color(theme::palette().text_strong));
+            ui.label(RichText::new("Read your feeds here").heading().color(theme::palette().text_strong));
             ui.add_space(6.0);
-            ui.label(RichText::new("Add a Mastodon or Bluesky account, scroll its timeline and\ncopy posts, threads and pictures into your vault as notes.").size(crate::fonts::px(14.0)).color(theme::palette().muted));
+            ui.label(RichText::new("Add a Mastodon or Bluesky account, scroll its timeline and\ncopy posts, threads and pictures into your vault as notes.").color(theme::palette().muted));
             ui.add_space(14.0);
-            let r = ui.add(egui::Button::new(RichText::new("Add account").strong().size(crate::fonts::px(15.0))).fill(theme::palette().accent.gamma_multiply(0.55)).min_size(Vec2::new(150.0, 32.0)));
+            let r = ui.add(egui::Button::new(RichText::new("Add account").strong().size(theme::subheading_size())).fill(theme::palette().accent.gamma_multiply(0.55)).min_size(Vec2::new(150.0, 32.0)));
             st.rects.push(("add-account".into(), r.rect));
             if r.clicked() {
                 asks.push(Ask::Accounts);
@@ -904,7 +904,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
             } else {
                 ui.add_space(5.0);
                 if let Some(e) = &check_error {
-                    let r = ui.add(egui::Label::new(RichText::new(format!("Could not look for new posts: {e}")).size(crate::fonts::px(11.5)).color(theme::palette().link_missing)).truncate());
+                    let r = ui.add(egui::Label::new(RichText::new(format!("Could not look for new posts: {e}")).color(theme::palette().link_missing)).truncate());
                     st.rects.push(("check-error".into(), r.rect));
                 } else if checking {
                     // the task of the check: its text and Cancel (JOB-035)
@@ -914,7 +914,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
                         Some(t) => format!("Up to date · checked {}", checked_ago(t.elapsed().as_secs())),
                         None => "Up to date".to_string(),
                     };
-                    let r = ui.label(RichText::new(text).size(crate::fonts::px(11.5)).color(theme::palette().muted));
+                    let r = ui.label(RichText::new(text).color(theme::palette().muted));
                     st.rects.push(("up-to-date".into(), r.rect));
                     ctx.request_repaint_after(std::time::Duration::from_secs(20));
                 }
@@ -1007,7 +1007,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
                     ui.label(RichText::new(if feed.id == super::notifications::NOTIFICATIONS { "No notifications yet." } else { "Nothing here yet." }).color(theme::palette().muted));
                 } else if loaded && !has_more {
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("That is all for now.").size(crate::fonts::px(12.5)).color(theme::palette().faint));
+                        ui.label(RichText::new("That is all for now.").color(theme::palette().faint));
                     });
                 }
                 // the end of the list: when it is on screen, the next page is due
@@ -1176,7 +1176,8 @@ pub(super) mod tests {
         // the thread post: the button works on the whole thread, nothing goes to the network
         h.click("save:4", &mut st, &accounts);
         assert!(st.saving.contains(&post_key(&demo::posts()[4])), "spinner while it runs");
-        for _ in 0..200 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             st.poll();
             if !st.saved.is_empty() {
                 break;
@@ -1210,7 +1211,8 @@ pub(super) mod tests {
         h.frame(vec![], &mut st, &accounts);
         assert!(st.timelines[&key].loading, "the end is on screen: the next page is asked for");
         h.frame(vec![], &mut st, &accounts);
-        for _ in 0..300 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             st.poll();
             if st.timelines[&key].error.is_some() {
                 break;
@@ -1233,7 +1235,8 @@ pub(super) mod tests {
         }
         /// Frames until a control of the viewer shows (the picture is decoded on a worker).
         pub fn wait_for(&mut self, name: &str, st: &mut SocialState, accounts: &[SocialAccountEntry]) {
-            for _ in 0..300 {
+            let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+            while std::time::Instant::now() < end {
                 self.frame(vec![], st, accounts);
                 if st.rects.iter().any(|r| r.0 == name) {
                     return;

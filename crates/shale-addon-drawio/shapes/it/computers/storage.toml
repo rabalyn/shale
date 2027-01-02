@@ -1,0 +1,28 @@
+format = 1
+name = "Storage system"
+description = "Disks shared over the network."
+role = "storage"
+keywords = ["nas", "disks"]
+source = "General shape, not a product"
+body = "rack-2u"
+
+[[ports]]
+id = "lan-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 1"
+
+[[ports]]
+id = "lan-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 2"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

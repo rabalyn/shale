@@ -336,6 +336,8 @@ fn shown(hl: &Headless, text: &str) -> bool {
 // spec: NOTIF-071, NOTIF-072
 #[test]
 fn notif_071_opening_a_vault_posts_its_tasks_due_today_in_local_time_once_a_day() {
+    // (midnight must not pass between the note that is written here and the look at it)
+    let _day = time::pin_now(time::now());
     let today = date_text(time::today());
     let text = format!("- [ ] pay rent 📅 2020-01-01\n- [ ] call 📅 {today}\n- [x] done 📅 2020-01-01\n- [ ] later 📅 2999-01-01\n");
     let (mut app, mut hl, _d, clock) = window("tasks-day", &[("Due.md", &text)]);

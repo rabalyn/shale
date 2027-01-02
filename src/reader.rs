@@ -35,6 +35,19 @@ pub fn take_hovered_task(ctx: &egui::Context) -> Option<HoveredTask> {
     ctx.data_mut(|d| d.remove_temp::<HoveredTask>(hovered_task_id()))
 }
 
+/// Draw a text that is not the note of the view (an embedded part, a preview): a task row in it is not the one the key of the view ticks (TASK-012).
+pub(crate) fn keeping_hovered_task<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let before = take_hovered_task(ctx);
+    let drawn = draw();
+    ctx.data_mut(|d| match before {
+        Some(task) => {
+            d.insert_temp::<HoveredTask>(hovered_task_id(), task);
+        }
+        None => d.remove::<HoveredTask>(hovered_task_id()),
+    });
+    drawn
+}
+
 pub enum ReaderAction {
     OpenLink {
         target: String,
@@ -511,7 +524,7 @@ fn follow_event(ui: &Ui, resp: &egui::Response, address: &str, out: &mut Option<
     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     resp.clone().on_hover_ui_at_pointer(|ui| {
         crate::event_link::hover_ui(ui, address);
-        ui.label(egui::RichText::new(crate::i18n::tr("calendar-link-hint")).small().color(theme::palette().muted));
+        ui.label(egui::RichText::new(crate::i18n::tr("calendar-link-hint")).color(theme::palette().muted));
     });
     if resp.clicked() || resp.middle_clicked() {
         *out = Some(ReaderAction::OpenUrl(address.to_string()));
@@ -897,6 +910,7 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
         _ => rect.min,
     };
     crate::text_select::paint(ui, &resp, anchor, galley.clone(), theme::palette().text);
+    crate::text_select::spots_at_bytes(ui.ctx(), &galley, anchor, || spans.iter().map(|s| s.0.start).chain(maths.iter().map(|m| m.range.start)));
     crate::reader_find::paint_block(ui, &galley, anchor, None);
     paint_maths(ui, &galley, anchor, maths);
     paint_pictures(ui.painter(), &galley, anchor, spans);
@@ -1007,6 +1021,7 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
             let size = crate::math::paint::size(&f);
             let width = ui.available_width();
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(width.max(size.x), size.y + base * 0.8), Sense::click());
+            crate::clickable::focus_ring(ui, &resp);
             if let Some(n) = number {
                 thesis::paint_equation_number(ui, rect, n, base);
             }
@@ -1016,6 +1031,9 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
             // the formula itself is what a right click opens the menu on (EDIT-151)
             let drawn = Rect::from_min_size(pos - Vec2::new(0.0, f.layout.ascent), size);
             crate::text_select::gather(ui.ctx(), rect, None, tex.trim());
+            if let Some((rel, hit)) = menu.filter(|_| resp.has_focus() && crate::clickable::menu_key::take(ui.ctx())) {
+                crate::formula_menu::open_by_key(ui.ctx(), drawn.left_bottom(), rel, hit());
+            }
             if let (Some((rel, hit)), true) = (menu, resp.secondary_clicked()) {
                 if let Some(p) = resp.interact_pointer_pos().filter(|p| drawn.contains(*p)) {
                     crate::formula_menu::open(ui.ctx(), p, rel, hit());
@@ -1029,6 +1047,10 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
             });
             if let Some((rel, hit)) = menu {
                 let resp = ui.interact(shown.response.rect, shown.response.id.with("formula-menu"), Sense::click());
+                crate::clickable::focus_ring(ui, &resp);
+                if resp.has_focus() && crate::clickable::menu_key::take(ui.ctx()) {
+                    crate::formula_menu::open_by_key(ui.ctx(), resp.rect.left_bottom(), rel, hit());
+                }
                 if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()) {
                     crate::formula_menu::open(ui.ctx(), p, rel, hit());
                 }
@@ -1096,7 +1118,7 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
                 }
                 crate::link_chip::card_ui(ui, &card, &l.target);
                 let hint = if card.is_empty() { "Opens in your browser".to_string() } else { crate::i18n::tr("link-chip-hint") };
-                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                ui.label(egui::RichText::new(hint).color(theme::palette().muted));
             });
         }
         if let (true, true, Some(p)) = (paperless.is_some(), resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
@@ -1121,7 +1143,7 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
             resp.clone().on_hover_ui_at_pointer(|ui| {
                 ui.label(egui::RichText::new(tip).color(colour));
                 if let Some(n) = &note {
-                    ui.label(egui::RichText::new(n).small().color(theme::palette().text));
+                    ui.label(egui::RichText::new(n).color(theme::palette().text));
                 }
             });
         }
@@ -1204,7 +1226,7 @@ fn jump_target(ctx: &egui::Context, notes: &markdown::Footnotes) -> Option<usize
 /// The thin dashed rule of a page-break marker with the small label "Page break" in its middle,
 /// from `x0` to `x1` at height `y` (EDIT-065); the reading view and the editor's preview draw it.
 pub(crate) fn paint_page_break(painter: &egui::Painter, x0: f32, x1: f32, y: f32) {
-    let label = painter.layout_no_wrap("Page break".to_string(), egui::FontId::proportional(11.0), theme::palette().muted);
+    let label = painter.layout_no_wrap("Page break".to_string(), theme::mark_font(), theme::palette().muted);
     let (mid, gap) = ((x0 + x1) / 2.0, label.size().x / 2.0 + 8.0);
     let stroke = egui::Stroke::new(1.0, theme::palette().border);
     for (a, b) in [(x0, mid - gap), (mid + gap, x1)] {
@@ -1575,7 +1597,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                         Some((n, mail)) => {
                             let g = ui.painter().layout_no_wrap(crate::fold::badge_label(FoldKind::Code, mail, n), FontId::proportional((base * 0.8).max(9.0)), theme::palette().muted);
                             let rect = egui::Rect::from_min_size(Pos2::new(box_rect.left(), row_y - (g.size().y + 2.0) / 2.0), g.size() + Vec2::new(10.0, 2.0));
-                            let resp = ui.interact(rect, ui.scope_id().with(("fold-badge-in-box", rel, open)), Sense::click());
+                            let resp = crate::clickable::ringed(ui, ui.interact(rect, ui.scope_id().with(("fold-badge-in-box", rel, open)), Sense::click()));
                             ui.painter().rect_filled(rect, 4.0, if resp.hovered() { theme::palette().bg_active } else { theme::palette().bg_secondary });
                             ui.painter().galley(rect.center() - g.size() / 2.0, g, theme::palette().muted);
                             if resp.hovered() {
@@ -1871,6 +1893,7 @@ fn fold_widgets(ui: &mut Ui, folds: &mut FoldUi, rel: &Path, frame: &Frame, at: 
                 let kind = frame.folded.iter().map(|&i| &frame.blocks[i]).filter(|b| b.header == line).max_by_key(|b| b.end).map_or(FoldKind::Heading, |b| b.kind);
                 let g = ui.painter().layout_no_wrap(crate::fold::badge_label(kind, frame.mail, n), FontId::proportional((base * 0.8).max(9.0)), theme::palette().muted);
                 let (rect, resp) = ui.allocate_exact_size(g.size() + Vec2::new(10.0, 2.0), Sense::click());
+                crate::clickable::focus_ring(ui, &resp);
                 ui.painter().rect_filled(rect, 4.0, if resp.hovered() { theme::palette().bg_active } else { theme::palette().bg_secondary });
                 ui.painter().galley(rect.center() - g.size() / 2.0, g, theme::palette().muted);
                 if resp.hovered() {
@@ -1917,6 +1940,7 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault
     let (id, rect) = ui.allocate_space(laid.size());
     paint_table(ui, id, rect.min, &laid);
     let resp = ui.interact(rect, id, Sense::click());
+    crate::clickable::focus_ring(ui, &resp);
     // the matches of the find bar in the cells (EDIT-138)
     for (r, row) in laid.cells.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
@@ -1956,20 +1980,27 @@ fn paint_table(ui: &mut Ui, table: egui::Id, origin: Pos2, laid: &crate::table::
         let response = ui.interact(room, table.with((r, c)), sense);
         let galley = if c + 1 < laid.cells[r].len() { crate::text_select::cell_tail(&cell.galley, ui.ctx()) } else { cell.galley.clone() };
         ui.set_clip_rect(clip.intersect(room));
-        crate::text_select::paint(ui, &response, anchor, galley, egui::Color32::PLACEHOLDER);
+        crate::text_select::paint(ui, &response, anchor, galley.clone(), egui::Color32::PLACEHOLDER);
+        crate::text_select::spots_at_bytes(ui.ctx(), &galley, anchor, || cell.spans.iter().map(|s| s.0.start).chain(cell.maths.iter().map(|m| m.range.start)));
         ui.set_clip_rect(clip);
     });
 }
 
 /// The action of the body of a callout or a `<details>` block, told in the offsets of the note: `to_note` moves a byte of the body there.
 fn lifted(action: ReaderAction, to_note: impl Fn(usize) -> usize) -> ReaderAction {
-    match action {
-        ReaderAction::ToggleTask(o) => ReaderAction::ToggleTask(to_note(o)),
-        ReaderAction::ToggleCallout { offset, to } => ReaderAction::ToggleCallout { offset: to_note(offset), to },
-        ReaderAction::AddAttendee { offset } => ReaderAction::AddAttendee { offset: to_note(offset) },
-        ReaderAction::OpenLink { target, heading, new_tab, at: Some(o) } => ReaderAction::OpenLink { target, heading, new_tab, at: Some(to_note(o)) },
+    placed(action, |o| Some(to_note(o))).expect("every byte of a body has its place in the note")
+}
+
+/// The action with its place in another text, which `to` finds: none when it works at a place that `to` does not find. A link is followed without
+/// its place, and an action without a place (a property by its name) stays as it is.
+pub(crate) fn placed(action: ReaderAction, to: impl Fn(usize) -> Option<usize>) -> Option<ReaderAction> {
+    Some(match action {
+        ReaderAction::ToggleTask(o) => ReaderAction::ToggleTask(to(o)?),
+        ReaderAction::ToggleCallout { offset, to: fold } => ReaderAction::ToggleCallout { offset: to(offset)?, to: fold },
+        ReaderAction::AddAttendee { offset } => ReaderAction::AddAttendee { offset: to(offset)? },
+        ReaderAction::OpenLink { target, heading, new_tab, at: Some(o) } => ReaderAction::OpenLink { target, heading, new_tab, at: to(o) },
         other => other,
-    }
+    })
 }
 
 /// The byte of `text` that byte `at` of the text of the cell (`row`, `col`) of the table `b` is (LINK-044): the map of the cell
@@ -2017,7 +2048,7 @@ fn list_marker(line: &str) -> Option<(String, usize)> {
 /// has "Copy into the vault" (MEDIA-021).
 fn outside_row(ui: &mut Ui, target: &str, out: &mut Option<ReaderAction>) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(crate::media::outside::NOT_SYNCED).color(theme::palette().muted).small());
+        ui.label(egui::RichText::new(crate::media::outside::NOT_SYNCED).color(theme::palette().muted));
         if ui.small_button(crate::media::outside::COPY_LABEL).on_hover_text(COPY_HINT).clicked() {
             *out = Some(ReaderAction::CopyOutside(target.to_string()));
         }
@@ -2113,6 +2144,7 @@ fn web_image_block(ui: &mut Ui, w: &crate::web_images::Found, out: &mut Option<R
                 let size = tex.size_vec2();
                 let k = (ui.available_width() / size.x).min(1.0);
                 let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), size * k)).sense(Sense::click()));
+                crate::clickable::focus_ring(ui, &resp);
                 if resp.on_hover_text(format!("{} · click to open in your browser", w.url)).clicked() {
                     *out = Some(ReaderAction::OpenUrl(w.url.clone()));
                 }
@@ -2149,7 +2181,7 @@ fn diagram_block(ui: &mut Ui, face: crate::diagram_embed::Face, (file, heading):
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(&name).color(theme::palette().muted).small());
+            ui.label(egui::RichText::new(&name).color(theme::palette().muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button(crate::i18n::tr("diagram-embed-open-button")).clicked() {
                     *out = Some(open());
@@ -2159,6 +2191,7 @@ fn diagram_block(ui: &mut Ui, face: crate::diagram_embed::Face, (file, heading):
         match face {
             Face::Page(held, size) => {
                 let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                crate::clickable::focus_ring(ui, &resp);
                 crate::diagram_embed::paint(ui.painter(), ui.ctx(), rect, &held);
                 if crate::clickable::pointer(resp).on_hover_text(crate::i18n::tr("diagram-embed-open")).clicked() {
                     *out = Some(open());
@@ -2225,7 +2258,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            let label = crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().muted).small()));
+            let label = crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().muted)));
             if outside.is_some() {
                 label.on_hover_text(crate::media::outside::NOT_SYNCED);
             }
@@ -2244,7 +2277,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
             FileKind::Drawing => {
                 let h = 240.0;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
-                let resp = crate::clickable::pointer(resp);
+                let resp = crate::clickable::ringed(ui, resp);
                 let bg = if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
                 ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
                 if let Some(scene) = caches.scenes.get(vault, target) {
@@ -2275,7 +2308,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                         for (i, tex) in pages.iter().enumerate().map(|(i, t)| (first + i, t)) {
                             let [tw, th] = tex.size_vec2().into();
                             let k = (w / tw).min(ask.height.unwrap_or(f32::INFINITY) / th).min(1.0);
-                            let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), egui::vec2(tw * k, th * k))).sense(Sense::click()));
+                            let resp = crate::clickable::add_ringed(ui, egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), egui::vec2(tw * k, th * k))).sense(Sense::click()));
                             if resp.on_hover_text(format!("Page {} of {total} · click to open in your PDF viewer", i + 1)).clicked() {
                                 *out = Some(open());
                             }
@@ -2314,7 +2347,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                             (Some(asked), None) => crate::media::fitted(&tex, asked.min(w), f32::INFINITY),
                             (None, _) => crate::media::fitted(&tex, w, 520.0),
                         };
-                        let resp = ui.add(img.corner_radius(CornerRadius::same(4)).sense(Sense::click()));
+                        let resp = crate::clickable::add_ringed(ui, img.corner_radius(CornerRadius::same(4)).sense(Sense::click()));
                         if resp.on_hover_text("Open with your image viewer").clicked() {
                             *out = Some(open());
                         }
@@ -2402,7 +2435,7 @@ pub(crate) mod tests {
         let coloured = |job: &LayoutJob| job.sections.iter().any(|s| s.format.color == keyword);
         let plain = code_job("ts", &code, 14.0);
         assert!(!coloured(&plain), "plain at first");
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         let done = loop {
             let job = code_job("ts", &code, 14.0);
             if coloured(&job) || std::time::Instant::now() > end {

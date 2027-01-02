@@ -63,7 +63,8 @@ of **views**.
   the tab (only feeds that are open in a tab are checked), and the pane says so under the last post. It says so when there is
   no account, while the feeds load, and when nothing could be loaded or there is nothing yet. Reacting, writing and saving
   stay in the tab. See [[Feeds]].
-- Drag the border between two views to change their heights.
+- Drag the border between two views to change their heights. Without the mouse: the menu key on an icon of a view's
+  menubar has **Taller**, **Lower** and **Equal heights**.
 - Drag the border of the left or of the right sidebar to change its width; Shale keeps the widths
   (`left_sidebar_width`, `right_sidebar_width`), and **Reset layout** goes back to the default widths.
 - The layout is kept in the settings (`sidebars`, `show_left`, `show_right`), see

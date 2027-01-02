@@ -302,13 +302,19 @@ impl<'a> Body<'a> {
             let name = match named {
                 Some(n) => n,
                 None => {
-                    let opts = ExportOptions { margins_mm: [20.0 * 25.4 / 72.0; 4], background: crate::pdf::export::Background::None, ..ExportOptions::for_drawing(&scene) };
+                    // the line of the makers is text of the document below the picture, not a part of it
+                    let opts = ExportOptions { margins_mm: [20.0 * 25.4 / 72.0; 4], background: crate::pdf::export::Background::None, notices: false, ..ExportOptions::drawing(&scene, self.opts.shape_makers.clone()) };
                     let pdf = crate::pdf::export::export_drawing(&scene, &link.target, &opts, &crate::drawing::pictures::images(&scene, vault, &rel));
                     let Ok(pdf) = pdf else { return Err(self.placeholder(&format!("not readable: {}", link.target))) };
                     self.keep(&rel, "drawing", "pdf", pdf)
                 }
             };
-            return Ok(vec![frame(&name, "", share)]);
+            let mut shown = vec![frame(&name, "", share)];
+            if self.opts.notices {
+                let line = crate::shapes::makers::Drawn(crate::drawing::board::maker_marks(&scene)).line(&self.opts.shape_makers);
+                shown.extend(super::inline::credit_line(&line));
+            }
+            return Ok(shown);
         }
         // a picture or PDF that is still an LFS pointer is not in the document: its placeholder says why (SYNC-099)
         if (crate::media::is_image(&rel) || crate::pdf::view::is_pdf(&rel)) && crate::git::lfs::pointer_of(&abs).is_some() {

@@ -17,10 +17,12 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
   for your own work, and never push branches there.
 - **Git and CI are on Forgejo**: <https://git.home.rabalyn.de/raba/shale> (remote `origin`, the
   owner's homelab, not public), which has no issues or pull requests any more. Its CI runs **only
-  for `v*` tags** (and weekly), not for a push to `main`; when every check job of a tag passed
-  (`build`, `unused-deps`, `coverage`, `env-tests`), its `mirror` job pushes `main` to GitHub (where
-  `main-check.yml` tests macOS and Windows and warms the Rust cache, BUILD-039, and `codeql.yml` scans it, BUILD-058,
-  [ADR-0025](docs/decisions/0025-github-checks-main.md)), and a release tag too, which GitHub builds and publishes (FORGE-002, FORGE-003,
+  for `v*` tags**, not for a push to `main`, and only light checks (`checks`, `tested-here`, `unused-deps`; `build`,
+  `coverage` and `env-tests` run by hand only, [ADR-0094](docs/decisions/0094-heavy-checks-on-the-owners-computer.md));
+  when they passed, its `mirror` job pushes `main` to GitHub (where
+  `main-check.yml` tests Linux (x86_64 and arm64), macOS and Windows and warms the Rust cache, BUILD-039, and `codeql.yml` scans it, BUILD-058,
+  [ADR-0025](docs/decisions/0025-github-checks-main.md)), and a release tag too, which GitHub builds and publishes, for now for Linux x86_64 only (BUILD-086,
+  [ADR-0095](docs/decisions/0095-release-linux-x86-64-only.md); FORGE-002, FORGE-003,
   BUILD-016, [ADR-0018](docs/decisions/0018-tag-only-ci.md)). `fj --host git.home.rabalyn.de` is only for CI
   runs (`fj … actions tasks`), not for issues.
 - **Before you start**: read the open issues of your area (`gh issue list -R rabalyn/shale`,
@@ -42,7 +44,7 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
 - **Landing changes** (FORGE-010, FORGE-011, FORGE-033, [ADR-0016](docs/decisions/0016-local-landing.md)):
   `main` changes only through `scripts/land.sh <branch>…`, which merges each branch into the
   current `origin/main`, runs fmt, clippy (Linux, and macOS and Windows via `scripts/cross-check.sh`), `cargo nextest run` (the whole workspace, or only the add-on crates `.forgejo/scripts/env-tests.sh packages` names when a change touches nothing else, BUILD-055; `--release` and `--all-tests` test everything; a lane picks its targeted tests the same way) (and the podman suites when CalDAV or mail
-  code changed) and pushes `main` when all pass; for a change of Rust code the instrumented run replaces the nextest step and the coverage ratchet of DEV-010 fails the landing right after it (DEV-128, `scripts/coverage-check.sh`; `--skip-coverage` only with the owner's word); `make-tag.sh` and `make-release.sh` stop without a passed coverage record of the code of `origin/main`; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
+  code changed) and pushes `main` when all pass (a failed macOS or Windows clippy is only a note for now, FORGE-043, ADR-0095); for a change of Rust code the instrumented run replaces the nextest step and the coverage ratchet of DEV-010 fails the landing right after it (DEV-128, `scripts/coverage-check.sh`; `--skip-coverage` only with the owner's word); `make-tag.sh` and `make-release.sh` stop without a passed coverage record of the code of `origin/main`; one landing at a time (its test runs hold the machine-wide test lock of FORGE-031: run your own tests as `scripts/test-lock.sh run -- cargo nextest run …` after compiling with `--no-run`, and never start a build slot while holding it). It then fast-forwards the
   local `main` (when its checkout is clean), so new sessions start from the landed state.
   **Only the main orchestrator** (one designated session, today the session
   "MAIN ORCHESTRATOR") runs `land.sh`, landing and full `--check-only` alike (#974); every other session
@@ -65,16 +67,20 @@ Shale is a native Rust notes app. These rules are binding; the full versions are
   - `scripts/make-tag.sh [patch|minor|major]` makes a **check tag** `vX.Y.Z-rc.N` for "done for
     now" (FORGE-013): it bumps `Cargo.toml`/`Cargo.lock`, merges `docs/changelog-pending/` into
     `[Unreleased]`, lands the bump, tags the landed commit and pushes the tag to Forgejo, whose CI
-    runs once; when green, `main` goes to GitHub (only `main-check.yml` runs there: macOS and Windows tests).
+    runs once; when green, `main` goes to GitHub (only `main-check.yml` runs there: the tests on Linux, macOS and Windows).
   - `scripts/make-release.sh [patch|minor|major]` makes a **release** `vX.Y.Z` (FORGE-014): the
     version bump, `[Unreleased]` and `docs/changelog-pending/` merged into the version's
     `CHANGELOG.md` section, the release check (BUILD-013), landing, tag; when Forgejo is green,
     `main` and the tag go to GitHub, which publishes the release.
+  - Before either script the main orchestrator runs the **full check** on that code, `scripts/land.sh --check-only --release
+    --all-tests <branch>` (every test, every real-server suite, the coverage of DEV-128). The tag's message names the tested
+    commit; without that record both scripts refuse to tag (FORGE-042).
   - Both stop with "the changelog needs an update first" when there is nothing new in the
     changelog (a check tag: no change since the previous tag; a release: no entries), so every
     change carries its `docs/changelog-pending/` entry.
-  - `make-release.sh` also stops when GitHub's latest `main-check` run is red or still running
-    (FORGE-020); `--ignore-github-check` skips that. It also stops while a code scanning alert of
+  - `make-release.sh` also stops when a Linux x86_64 test job of GitHub's latest `main-check` run is
+    red or still running, or the run had none; macOS, Windows and arm64 jobs only get a note
+    (FORGE-020, ADR-0095); `--ignore-github-check` skips that. It also stops while a code scanning alert of
     severity high or critical is open on GitHub's `main`, or the newest CodeQL analysis is of an older
     commit (FORGE-036; only the count is printed, alerts are private); `--ignore-code-scanning` skips that.
   - Before the last landing of a release, try the release on a copy: merge the changelog and run
@@ -136,7 +142,7 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   condition with a long deadline. It must pass on a busy machine, in `cargo test --release`, in
   the coverage run and on every CI runner. Speed is measured by the benchmarks (BUILD-038) and the window rig (DEV-127).
 - **Portable code and tests** (DEV-049). Shale is built and tested on Linux, macOS and Windows,
-  x86_64 and arm64, but macOS and Windows tests run only on GitHub, after the work is pushed there. So never hardcode what
+  x86_64 and arm64 (for now only Linux x86_64 is released and the others block nothing, ADR-0095), but macOS and Windows tests run only on GitHub, after the work is pushed there. So never hardcode what
   differs between systems:
   - **Paths:** build them with `Path`/`PathBuf` (`join`, `parent`, `display()`), never by gluing
     strings with `/`. In a test, build the expected value **the same way the code builds it**, not

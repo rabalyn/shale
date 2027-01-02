@@ -209,7 +209,7 @@ fn write_cache(root: &Path, bytes: &[u8]) -> io::Result<()> {
     let file = file_in(root);
     if let Some(dir) = file.parent() {
         crate::device_local::write_path(root, dir)?;
-        fs::create_dir_all(dir)?;
+        crate::fsutil::make_dirs_for(root, dir)?;
     }
     crate::device_local::write_path(root, &file)?;
     crate::fsutil::write_atomic(&file, bytes)

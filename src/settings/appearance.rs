@@ -41,8 +41,8 @@ impl ShaleApp {
         });
         // videos are decoded by the system's ffmpeg (MEDIA-010)
         match self.media.ffmpeg() {
-            Some(p) => ui.label(egui::RichText::new(format!("Videos are played with ffmpeg ({})", p.display())).small().color(theme::palette().muted)),
-            None => ui.label(egui::RichText::new(crate::media::ffmpeg::MISSING_HELP).small().color(theme::palette().link_missing)),
+            Some(p) => ui.label(egui::RichText::new(format!("Videos are played with ffmpeg ({})", p.display())).color(theme::palette().muted)),
+            None => ui.label(egui::RichText::new(crate::media::ffmpeg::MISSING_HELP).color(theme::palette().link_missing)),
         };
         changed
     }

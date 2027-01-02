@@ -897,12 +897,15 @@ impl Fx {
         self.hl.frames(&mut self.app, 3);
     }
 
-    /// The badges one frame draws with these modifiers held: the text and the place of each.
+    /// The badges one frame draws with these modifiers held: the text and the place of each. A badge is told by its size
+    /// and its strong colour: the status bar has text of the same size (`theme::mark_font`), in another colour.
     fn badges(&mut self, mods: Modifiers) -> Vec<(String, Pos2)> {
         fn walk(s: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
             match s {
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|sec| sec.format.font_id.size == crate::key_badges::FONT_SIZE) => out.push((t.galley.text().to_string(), t.pos)),
+                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|sec| sec.format.font_id.size == crate::key_badges::FONT_SIZE && sec.format.color == crate::theme::palette().text_strong) => {
+                    out.push((t.galley.text().to_string(), t.pos))
+                }
                 _ => {}
             }
         }
@@ -1404,7 +1407,8 @@ impl Fx {
     /// Read the `.bib` files the open note asks for.
     fn read_bibliography(&mut self) {
         let ctx = self.hl.ctx().clone();
-        for _ in 0..1000 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             self.app.bib_tick(&ctx);
             if !self.app.bib.running() {
                 break;
@@ -1497,15 +1501,28 @@ fn edit_130_the_thesis_bar_is_off_by_default_each_of_the_ways_shows_it_and_no_fo
 
 // spec: EDIT-130, EDIT-131, EDIT-150, KEY-015
 #[test]
-fn edit_130_the_thesis_actions_are_definable_and_have_no_default_key() {
+fn edit_130_the_thesis_actions_are_definable_and_all_but_the_toggle_have_a_default_key() {
     let linux = crate::keys::Keymap::for_os(false);
     for id in ["note.cite", "note.reference", "note.label", "note.thesis_insert", "note.thesis_part", "note.thesis_captions", "note.formula", "note.thesis_bar"] {
         let def = crate::keys::defs().find(|d| d.id == id).unwrap_or_else(|| panic!("{id} is a definable action"));
         assert_eq!(def.scope, crate::keys::Scope::NoteView, "{id}");
-        assert!(linux.bindings(def.action).is_empty(), "{id} has no default key");
+        assert_eq!(linux.bindings(def.action).is_empty(), id == "note.thesis_bar", "{id}");
         assert!(def.action.is_thesis_button());
     }
     assert!(!crate::keys::Action::NoteBold.is_thesis_button());
+}
+
+// spec: KEY-090, EDIT-492
+#[test]
+fn edit_492_an_arrow_takes_over_an_open_menu_of_the_thesis_bar() {
+    let note = "---\nlatex-template: book\n---\ntwo\n";
+    for menu in [INSERT_MENU, CAPTIONS_MENU] {
+        let mut fx = Fx::new("edit-492-thesis-over", note);
+        fx.click(menu);
+        assert!(!fx.editor().insert_keys_open());
+        fx.press(egui::Key::ArrowDown, NONE);
+        assert!(fx.editor().insert_keys_open(), "{menu}");
+    }
 }
 
 // spec: EDIT-131
@@ -1695,15 +1712,11 @@ fn edit_150_in_a_table_cell_the_formula_button_acts_on_the_cell_and_the_other_th
 
 // spec: EDIT-150, KEY-015
 #[test]
-fn edit_150_the_formula_action_has_no_default_key_and_opens_the_builder_when_bound() {
+fn edit_150_the_formula_key_opens_the_builder_while_the_bar_is_shown() {
     let mut fx = Fx::new("thesis-formula-key", "one two\n");
-    assert!(crate::keys::Keymap::for_os(false).bindings(crate::keys::Action::NoteFormula).is_empty(), "no default key");
     fx.app.cfg.thesis_toolbar = true;
     fx.hl.frames(&mut fx.app, 3);
-    fx.alt_key(Key::Z, "z");
-    assert!(fx.app.modal.is_none(), "nothing happens while no key is bound");
-    fx.app.keymap.set(crate::keys::Action::NoteFormula, crate::keys::Binding::parse("Alt+Z").unwrap()).unwrap();
-    fx.alt_key(Key::Z, "z");
+    fx.press(Key::E, Modifiers::ALT | Modifiers::SHIFT);
     assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the key does what the button does");
 }
 
@@ -2599,4 +2612,764 @@ fn edit_492_in_a_table_cell_the_list_passes_over_its_grey_entries_and_says_why()
     fx.hl.click(&mut fx.app, at + egui::Vec2::new(4.0, 6.0), PointerButton::Primary);
     assert!(fx.editor().insert_keys_open(), "a click on a grey row does nothing");
     assert_eq!(fx.text(), before);
+}
+
+// spec: KEY-016, KEY-090
+#[test]
+fn key_016_the_insert_button_shows_one_badge_the_lists_key_before_the_callout_menus() {
+    let mut fx = Fx::new("badge-insert", "one two three\n");
+    let button = fx.hl.find_label(&mut fx.app, "Insert");
+    let at_button = |fx: &mut Fx| fx.badges(Modifiers::ALT).into_iter().filter(|(_, p)| button.expand(8.0).contains(*p)).map(|(t, _)| t).collect::<Vec<_>>();
+    assert_eq!(at_button(&mut fx), vec!["\u{21e7}I".to_string()]);
+    fx.app.keymap.set(crate::keys::Action::NoteCallout, crate::keys::Binding::parse("Alt+Z").unwrap()).unwrap();
+    assert_eq!(at_button(&mut fx), vec!["\u{21e7}I".to_string()], "both have a key: one badge, the list's");
+    fx.app.keymap.clear(crate::keys::Action::NoteInsertMenu);
+    assert_eq!(at_button(&mut fx), vec!["Z".to_string()], "the callout menu's key when the list has none");
+}
+
+/// The buttons with an Alt key that the note view shows with the thesis bar and a history to go through; each must draw its badge.
+const DRAWN_HERE: [crate::keys::Action; 30] = {
+    use crate::keys::Action as A;
+    [
+        A::Back,
+        A::Forward,
+        A::SidebarLeft,
+        A::SidebarRight,
+        A::NoteBold,
+        A::NoteItalic,
+        A::NoteStrike,
+        A::NoteBullet,
+        A::NoteNumbered,
+        A::NoteTask,
+        A::NoteQuote,
+        A::NoteHighlightColour,
+        A::NoteFontColour,
+        A::NoteHighlightPalette,
+        A::NoteFontPalette,
+        A::NoteHeading,
+        A::NoteLinkMenu,
+        A::NoteInsertMenu,
+        A::NoteReading,
+        A::NotePreview,
+        A::NoteMenu,
+        A::NoteNewTab,
+        A::NoteCite,
+        A::NoteReference,
+        A::NoteLabel,
+        A::NoteMarkers,
+        A::NotePart,
+        A::NoteCaptions,
+        A::NoteFormula,
+        A::RibbonSlot1,
+    ]
+};
+
+// spec: KEY-016
+#[test]
+fn key_016_every_action_with_an_alt_key_has_a_badge_or_a_stated_reason_for_none() {
+    use crate::keys::Action as A;
+    // buttons a person can add to the toolbar (drawn like the others, `Look::badge`)
+    let added = [A::NoteHighlight, A::NoteCode, A::NoteClear];
+    // no button: entries of a menu (the key is written there), link and card commands
+    let no_button = [
+        A::NoteCodeBlock,
+        A::NoteRule,
+        A::NotePageBreak,
+        A::NoteTable,
+        A::NoteWikiLink,
+        A::NoteWebLink,
+        A::NoteEmbed,
+        A::NoteCarousel,
+        A::LinkDownload,
+        A::LinkSize,
+        A::LinkLocation,
+        A::NoteFollowLink,
+        A::BoardCardNextLane,
+        A::BoardCardPrevLane,
+    ];
+    let linux = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
+    let listed: Vec<A> = DRAWN_HERE.iter().chain(&added).chain(&no_button).chain(&crate::mail::keys::BUTTON_KEYS).chain(&crate::keys::RIBBON_SLOTS).copied().collect();
+    let missing: Vec<A> = crate::keys::defs().map(|d| d.action).filter(|a| linux.alt_badge(*a).is_some() && !listed.contains(a)).collect();
+    assert!(missing.is_empty(), "give the button of each of these its badge (`Badges::paint`) and list it here, or say why it has none: {missing:?}");
+}
+
+// spec: KEY-016
+#[test]
+fn key_016_every_button_of_the_note_view_with_an_alt_key_shows_it_on_a_badge() {
+    let mut fx = Fx::with_files("badge-every", "# Title\n\nbody\n", &[("Other.md", "# Title\n\nbody\n")]);
+    fx.app.cfg.thesis_toolbar = true;
+    // a place behind and one ahead, for Back and Forward
+    fx.app.open(Path::new("Other.md"), false);
+    fx.hl.frames(&mut fx.app, 2);
+    fx.app.open(Path::new(NOTE), false);
+    fx.hl.frames(&mut fx.app, 2);
+    fx.alt_key(Key::ArrowLeft, "");
+    fx.hl.frames(&mut fx.app, 3);
+    // the cursor in a heading without a label: the Label button is on
+    fx.select(2, 2);
+    let texts: Vec<String> = fx.badges(Modifiers::ALT).into_iter().map(|(t, _)| t).collect();
+    for a in DRAWN_HERE {
+        let want = fx.app.keymap.alt_badge(a).unwrap();
+        assert!(texts.contains(&want), "{a:?}: no badge {want}: {texts:?}");
+    }
+}
+
+/// Where the box of the task indicator is: the smallest filled rectangle that holds its text (the text of the one task, or how
+/// many run: a slow machine may still list a job of the start beside the held ones).
+fn indicator_box(fx: &Fx, one: &str) -> egui::Rect {
+    let (_, at) = fx.hl.text.iter().find(|(t, _)| t == one || t.ends_with(" tasks running")).cloned().unwrap_or_else(|| panic!("the indicator is painted: {:?}", fx.hl.text));
+    fx.hl.rects.iter().map(|(r, _)| *r).filter(|r| r.contains(at) && r.width() < 600.0).min_by(|a, b| a.area().total_cmp(&b.area())).expect("the box of the indicator")
+}
+
+/// A held background task, listed at once.
+fn hold(fx: &mut Fx, key: &'static str, label: &str) -> crate::busy::Task {
+    let task = fx.app.busy.begin(crate::busy::Key::new(key), label).expect("the key is free");
+    fx.hl.frames(&mut fx.app, 3);
+    task
+}
+
+// spec: JOB-042
+// the break: in layout.rs `panes_ui`, anchor the indicator of the single pane at `area.right_top()` again, without `below_bars`
+#[test]
+fn job_042_the_more_menu_opens_under_a_running_task_and_the_indicator_meets_no_button_of_the_toolbar() {
+    let one = "Learning the words of the tags…";
+    let buttons = [
+        tip(Cmd::Bold),
+        tip(Cmd::Italic),
+        tip(Cmd::Strike),
+        colour_tip(false, "#FFFF00"),
+        "Highlight colours…".into(),
+        colour_tip(true, "#E53E3E"),
+        "Font colours…".into(),
+        heading_tip(),
+        tip(Cmd::Bullet),
+        tip(Cmd::Numbered),
+        tip(Cmd::Task),
+        tip(Cmd::Quote),
+        "Link to".into(),
+        "Insert".into(),
+        "More buttons".into(),
+    ];
+    for width in [1000.0, 1500.0] {
+        for count in [1, 2] {
+            let mut fx = Fx::new(&format!("ind-menu-{width}-{count}"), "one two three\n");
+            fx.hl.set_size(egui::vec2(width, 900.0));
+            let _first = hold(&mut fx, "test-first", one);
+            let _second = (count == 2).then(|| hold(&mut fx, "test-second", "Syncing with git…"));
+            let found: Vec<egui::Rect> = buttons.iter().filter_map(|label| fx.hl.try_label(&mut fx.app, label)).collect();
+            assert!(found.len() > 2, "buttons of the toolbar were found: {found:?}");
+            let shown = indicator_box(&fx, one);
+            for button in &found {
+                assert!(!shown.intersects(*button), "the indicator {shown:?} covers {button:?} ({width}, {count} tasks)");
+            }
+            fx.click("More buttons");
+            assert!(fx.has(&tip(Cmd::Highlight)), "the menu opened ({width}, {count} tasks)");
+            fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            fx.hl.frames(&mut fx.app, 3);
+            assert!(!fx.hl.text.iter().any(|(t, _)| t.ends_with(" s")), "the list of tasks was not pinned open ({width}, {count} tasks): {:?}", fx.hl.text);
+        }
+    }
+}
+
+// spec: JOB-042
+// the break: in layout.rs `note_bars`, set `end = ui.cursor().min.y` right after `ui.add_space(2.0)`, so the space counts as a bar
+#[test]
+fn job_042_without_bars_over_the_text_the_indicator_is_where_it_is_over_any_view() {
+    let one = "Syncing with git…";
+    let mut fx = Fx::new("ind-nobars", "one two three\n");
+    let _task = hold(&mut fx, "test-first", one);
+    let with_toolbar = indicator_box(&fx, one).min.y;
+    fx.app.cfg.format_toolbar = false;
+    fx.hl.frames(&mut fx.app, 3);
+    let toolbar_off = indicator_box(&fx, one).min.y;
+    fx.app.cfg.format_toolbar = true;
+    fx.app.tabbar.tabs[fx.app.tabbar.active].reading = true;
+    fx.hl.frames(&mut fx.app, 3);
+    let reading = indicator_box(&fx, one).min.y;
+    fx.app.show_view(crate::app::View::Unlinked, false);
+    fx.hl.frames(&mut fx.app, 3);
+    let no_note = indicator_box(&fx, one).min.y;
+    assert!((toolbar_off - no_note).abs() < 0.5, "toolbar off: {toolbar_off}, no note: {no_note}");
+    assert!((reading - no_note).abs() < 0.5, "reading view: {reading}, no note: {no_note}");
+    assert!(with_toolbar > no_note + 20.0, "below the toolbar: {with_toolbar}, no note: {no_note}");
+}
+
+// spec: JOB-042
+// the break: in layout.rs `panes_ui`, anchor the indicator of the single pane at `area.right_top()` again, without `below_bars`
+#[test]
+fn job_042_the_indicator_is_below_the_find_bar_and_moves_in_the_frame_that_shows_the_toolbar() {
+    let one = "Syncing with git…";
+    let mut fx = Fx::new("ind-find", "one two three\n");
+    let _task = hold(&mut fx, "test-first", one);
+    let ctx = fx.hl.ctx().clone();
+    let text = fx.text();
+    fx.app.tabbar.tabs[fx.app.tabbar.active].editor.open_find(&ctx, &text);
+    fx.hl.frames(&mut fx.app, 3);
+    let field = fx.hl.ctx().read_response(crate::find_bar::field_id(fx.editor_id())).expect("the find field is drawn").rect;
+    let shown = indicator_box(&fx, one);
+    assert!(shown.min.y > field.max.y, "below the find bar: indicator {shown:?}, field {field:?}");
+
+    let mut fx = Fx::new("ind-frame", "one two three\n");
+    fx.app.cfg.format_toolbar = false;
+    let _task = hold(&mut fx, "test-first", one);
+    let without = indicator_box(&fx, one).min.y;
+    fx.app.cfg.format_toolbar = true;
+    fx.hl.frame(&mut fx.app, vec![]);
+    let first = indicator_box(&fx, one).min.y;
+    fx.hl.frames(&mut fx.app, 3);
+    let later = indicator_box(&fx, one).min.y;
+    assert!(later > without + 20.0, "below the toolbar: {later}, without it: {without}");
+    assert!((first - later).abs() < 0.5, "at its place in the first frame: {first}, later {later}");
+}
+
+// The place of an insert from a dialog when the note changed while the dialog was open (EDIT-506, #1969)
+
+const FORMULA_GONE: &str = "formula-place-gone";
+const THESIS_GONE: &str = "thesis-place-gone";
+
+impl Fx {
+    /// The properties grow while a dialog is open: the autosave, freed and due on the held clock, saves the note and stamps it.
+    fn autosave_stamps(&mut self) {
+        let before = self.text();
+        self._tree = None;
+        let doc = self.app.notes.get_mut(Path::new(NOTE)).unwrap();
+        (doc.dirty, doc.last_edit) = (true, crate::scheduler::now());
+        crate::scheduler::advance(std::time::Duration::from_secs(4000));
+        self.hl.frames(&mut self.app, 3);
+        assert_ne!(self.text(), before, "the save stamped the properties");
+        assert!(self.text().starts_with("---\n"), "{}", self.text());
+    }
+
+    /// Click the entry of the open context menu with this message.
+    fn menu_entry(&mut self, key: &str) {
+        let label = crate::i18n::tr(key);
+        let (_, at) = self.hl.text.iter().rev().find(|(t, _)| *t == label).cloned().unwrap_or_else(|| panic!("no {label:?} in the menu"));
+        self.hl.click(&mut self.app, at + egui::Vec2::new(4.0, 6.0), PointerButton::Primary);
+    }
+
+    /// The reason the open dialog of the thesis bar gives for having changed nothing.
+    fn thesis_error(&self) -> Option<String> {
+        match &self.app.modal {
+            Some(crate::app::Modal::Thesis(d)) => d.error.clone(),
+            _ => panic!("the dialog of the thesis bar is not open"),
+        }
+    }
+
+    /// The formula builder on the cursor in front of `marker`, with `tex` typed into it.
+    fn formula_before(&mut self, marker: &str, tex: &str) {
+        self.app.cfg.thesis_toolbar = true;
+        self.hl.frames(&mut self.app, 3);
+        self.open_builder_before(marker);
+        self.type_tex(tex);
+    }
+
+    /// The Insert was refused: the dialog is open with the typed formula and says why, and the note is `note`.
+    fn assert_refused(&mut self, tex: &str, why: &str, note: &str) {
+        self.click("Insert as LaTeX");
+        assert_eq!(self.builder().error.as_deref(), Some(crate::i18n::tr(why).as_str()));
+        assert_eq!(self.builder().tex, tex, "the typed formula is kept");
+        assert_eq!(self.text(), note, "nothing was written");
+    }
+}
+
+// spec: EDIT-506
+// Break: let `formula_answer` insert at the place of the dialog, without `follow`, and the formula lands in the properties.
+#[test]
+fn edit_506_a_formula_from_the_menu_goes_below_the_paragraph_after_a_save_stamped_the_properties() {
+    let _day = crate::time::pin_now(1_798_761_600);
+    let mut fx = Fx::new("place-menu", "");
+    fx.select(0, 0);
+    fx.type_text("A paragraph.");
+    fx.press(egui::Key::Enter, NONE);
+    fx.press(egui::Key::Enter, NONE);
+    assert_eq!(fx.text(), "A paragraph.\n\n");
+    let (_, text_at) = fx.hl.text.iter().find(|(t, _)| t.starts_with("A paragraph.")).cloned().expect("the note text is painted");
+    fx.hl.click(&mut fx.app, text_at + egui::Vec2::new(4.0, 120.0), PointerButton::Secondary);
+    fx.menu_entry("menu-insert");
+    fx.menu_entry("menu-formula");
+    fx.autosave_stamps();
+    fx.type_tex("x^2");
+    let before = fx.text();
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_none());
+    assert_eq!(crate::note_props::unstamped(&fx.text()), "A paragraph.\n\n$x^2$");
+    assert_eq!(fx.one_undo(), before, "one undo step, back to the exact text");
+}
+
+// spec: EDIT-506
+// Break: in `paste_in::place_sure` compare the whole texts, not the bodies: byte 0 stays byte 0, in front of the new properties.
+#[test]
+fn edit_506_a_formula_at_the_start_of_a_note_without_properties_goes_below_the_new_ones() {
+    let mut fx = Fx::new("place-start", "Energy here\n");
+    fx.formula_before("Energy", "x");
+    fx.autosave_stamps();
+    let before = fx.text();
+    fx.click("Insert as LaTeX");
+    assert_eq!(crate::note_props::unstamped(&fx.text()), "$x$Energy here\n");
+    assert_eq!(fx.one_undo(), before);
+}
+
+// spec: EDIT-506
+// Break: let `follow` leave the `tex` range where it was: the edit changes bytes of the properties.
+#[test]
+fn edit_506_editing_a_formula_changes_its_tex_alone_after_the_properties_grew() {
+    let mut fx = Fx::new("place-edit", "a $y$ b\n");
+    fx.formula_before("y$", "z");
+    fx.autosave_stamps();
+    let before = fx.text();
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), before.replace("$y$", "$z$"), "no other byte changed");
+    assert_eq!(fx.one_undo(), before);
+}
+
+// spec: EDIT-506
+// Break: let `follow` keep the old cursor: the formula lands in the line that came in above.
+#[test]
+fn edit_506_a_change_above_the_place_moves_the_insert_with_it() {
+    let mut fx = Fx::new("place-above", "one\n\nsee here\n");
+    fx.formula_before("here", "x");
+    fx.set_text("added above\n\none\n\nsee here\n");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "added above\n\none\n\nsee $x$here\n");
+}
+
+// spec: EDIT-506
+// Break: let `place_sure` count the common start and end where they overlap: the dialog closes and writes.
+#[test]
+fn edit_506_the_same_text_twice_is_not_sure_and_writes_nothing() {
+    let mut fx = Fx::new("place-twice", "see here\n");
+    fx.formula_before("here", "x");
+    fx.set_text("see here\nsee here\n");
+    fx.assert_refused("x", FORMULA_GONE, "see here\nsee here\n");
+}
+
+// spec: EDIT-506
+// Break: fall back to the end of the selection or the cursor when `follow` gives none: the note changes.
+#[test]
+fn edit_506_a_place_that_was_deleted_or_rewritten_writes_nothing() {
+    let mut fx = Fx::new("place-deleted", "one\n\nsee here\n\ntwo\n");
+    fx.formula_before("here", "x");
+    fx.set_text("one\n\ntwo\n");
+    fx.assert_refused("x", FORMULA_GONE, "one\n\ntwo\n");
+    let mut fx = Fx::new("place-rewritten", "a $y$ b\n");
+    fx.formula_before("y$", "z");
+    fx.set_text("a $w$ b\n");
+    fx.assert_refused("z", FORMULA_GONE, "a $w$ b\n");
+}
+
+// spec: EDIT-506
+// Break: let `place_sure` give a place in the front matter: the formula is written into the properties.
+#[test]
+fn edit_506_nothing_is_inserted_into_the_properties() {
+    let note = "---\na: b\n---\ntext\n";
+    let mut fx = Fx::new("place-props", note);
+    fx.formula_before("b\n", "x");
+    fx.assert_refused("x", "place-in-properties", note);
+}
+
+// spec: EDIT-506
+// Break: give `thesis_answer` the dialog's `at` as it is: the key lands in the properties.
+#[test]
+fn edit_506_a_citation_keeps_its_place_and_is_refused_when_it_is_not_sure() {
+    let note = "---\nbibliography: refs.bib\n---\nAs shown by  today.\n";
+    let mut fx = Fx::with_files("place-cite", note, &[("refs.bib", BIB)]);
+    fx.read_bibliography();
+    fx.put_cursor_before(" today");
+    fx.click(CITE);
+    fx.autosave_stamps();
+    fx.type_text("lamp");
+    let before = fx.text();
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.app.modal.is_none());
+    assert_eq!(crate::note_props::unstamped(&fx.text()), "---\nbibliography: refs.bib\n---\nAs shown by [@lamport1994] today.\n");
+    assert_eq!(fx.one_undo(), before);
+    fx.set_text(note);
+    fx.put_cursor_before(" today");
+    fx.click(CITE);
+    let twice = format!("{note}As shown by  today.\n");
+    fx.set_text(&twice);
+    fx.press(egui::Key::Enter, NONE);
+    assert_eq!(fx.thesis_error(), Some(crate::i18n::tr(THESIS_GONE)), "the dialog stays open and says why");
+    assert_eq!(fx.text(), twice);
+}
+
+// spec: EDIT-506
+// Break: let `panels` close the dialog on a refusal, or `thesis_answer` use the old place.
+#[test]
+fn edit_506_a_reference_keeps_its_place_and_is_refused_when_the_place_is_gone() {
+    let note = "---\nfloat-numbering: continuous\n---\n![[plot.png|Results of run 2]]{#fig:results}\n\nSee  here.\n";
+    let mut fx = Fx::new("place-reference", note);
+    fx.put_cursor_before(" here");
+    fx.click(REFERENCE);
+    fx.autosave_stamps();
+    let before = fx.text();
+    fx.press(egui::Key::Enter, NONE);
+    assert!(fx.text().contains("See @fig:results here."), "{}", fx.text());
+    assert_eq!(fx.one_undo(), before);
+    fx.set_text(note);
+    fx.put_cursor_before(" here");
+    fx.click(REFERENCE);
+    let gone = note.replace("See  here.\n", "Gone.\n");
+    fx.set_text(&gone);
+    fx.press(egui::Key::Enter, NONE);
+    assert_eq!(fx.thesis_error(), Some(crate::i18n::tr(THESIS_GONE)));
+    assert_eq!(fx.text(), gone);
+}
+
+// spec: EDIT-506
+// Break: give `thesis_answer` the dialog's `at` as it is: the label is not written to the embed.
+#[test]
+fn edit_506_a_label_keeps_its_place_and_is_refused_when_the_place_is_gone() {
+    let note = "---\nfloat-numbering: continuous\n---\n![[plot.png|Results of run 2]]\n\nText.\n";
+    let mut fx = Fx::new("place-label", note);
+    fx.put_cursor_before("plot.png");
+    fx.click(LABEL);
+    fx.autosave_stamps();
+    let before = fx.text();
+    fx.press(egui::Key::Enter, NONE);
+    assert_eq!(fx.text(), before.replace("run 2]]", "run 2]]{#fig:results-of-run-2}"));
+    assert_eq!(fx.one_undo(), before);
+    fx.set_text(note);
+    fx.put_cursor_before("plot.png");
+    fx.click(LABEL);
+    let gone = note.replace("![[plot.png|Results of run 2]]\n\n", "");
+    fx.set_text(&gone);
+    fx.press(egui::Key::Enter, NONE);
+    assert_eq!(fx.thesis_error(), Some(crate::i18n::tr(THESIS_GONE)));
+    assert_eq!(fx.text(), gone);
+}
+
+// spec: EDIT-506
+// Break: let `place_sure` count the common end where it overlaps the common start: the formula that is left is changed.
+#[test]
+fn edit_506_one_of_two_equal_formulas_deleted_writes_nothing() {
+    let mut fx = Fx::new("place-one-of-two", "see $y$ b\nsee $y$ b\n");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    let second = fx.text().rfind("y$").unwrap();
+    fx.select(second, second);
+    fx.click(FORMULA);
+    fx.type_tex("z");
+    fx.set_text("see $y$ b\n");
+    fx.assert_refused("z", FORMULA_GONE, "see $y$ b\n");
+}
+
+// spec: EDIT-506
+// Break: let `place_after_dialog` leave out `vim.reset`: vim's cursor stays where it was.
+#[test]
+fn edit_506_the_vim_cursor_stands_at_an_insert_from_a_dialog() {
+    let mut fx = Fx::new("place-vim", "Energy here\n");
+    fx.app.cfg.vim_mode = true;
+    fx.formula_before("here", "x");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "Energy $x$here\n");
+    let (active, ctx, text) = (fx.app.tabbar.active, fx.hl.ctx().clone(), fx.text());
+    let editor = &mut fx.app.tabbar.tabs[active].editor;
+    assert_eq!((editor.vim.mode, editor.vim.cursor), (crate::vim::Mode::Normal, 10), "behind the formula");
+    // the editor alone, before a frame could move vim's cursor after the text box
+    editor.place_after_dialog(&ctx, &text, 7..10);
+    assert_eq!(editor.vim.cursor, 7, "at the start of what was put in");
+}
+
+impl Fx {
+    /// The formula builder on the end of the cell "one two" of [`CELLS`], with `x^2` typed into it.
+    fn formula_in_cell(tag: &str) -> Fx {
+        let mut fx = Fx::table(tag);
+        fx.app.cfg.thesis_toolbar = true;
+        fx.hl.frames(&mut fx.app, 3);
+        fx.edit_cell("one two");
+        fx.select_in_cell(7, 7);
+        fx.click(FORMULA);
+        fx.type_tex("x^2");
+        fx
+    }
+}
+
+// spec: EDIT-506, EDIT-150
+// Break: look for the table at its old bytes in the note as it is now, without `place_sure`: the stamped properties move it and the insert is refused.
+#[test]
+fn edit_506_a_formula_goes_into_the_same_cell_after_a_save_stamped_the_properties() {
+    let _day = crate::time::pin_now(1_798_761_600);
+    let mut fx = Fx::formula_in_cell("place-cell-stamp");
+    fx.autosave_stamps();
+    let expected = fx.text().replace("| one two |", "| one two$x^2$ |");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_none(), "inserted");
+    assert_eq!(fx.text(), expected);
+}
+
+// spec: EDIT-506
+// Break: write the cell by the table's number without comparing anything: the formula lands in the new table.
+#[test]
+fn edit_506_a_table_put_in_above_refuses_the_formula_of_a_cell() {
+    let mut fx = Fx::formula_in_cell("place-cell-table-above");
+    let now = "before\n\n| C |\n|---|\n| y |\n\n| A | B |\n|---|---|\n| one two | x |\n";
+    fx.set_text(now);
+    fx.assert_refused("x^2", FORMULA_GONE, now);
+}
+
+// spec: EDIT-506
+// Break: write the cell by its row and column without comparing anything: the row put in gets the formula.
+#[test]
+fn edit_506_a_row_put_in_above_refuses_the_formula_of_a_cell() {
+    let mut fx = Fx::formula_in_cell("place-cell-row-above");
+    let now = "before\n\n| A | B |\n|---|---|\n| new | y |\n| one two | x |\n";
+    fx.set_text(now);
+    fx.assert_refused("x^2", FORMULA_GONE, now);
+}
+
+const TWO_ROWS: &str = "before\n\n| A | B |\n|---|---|\n| one two | x |\n| 3 | 4 |\n\nafter\n";
+const ONE_TABLE: &str = "| A | B |\n|---|---|\n| one two | x |\n";
+
+impl Fx {
+    /// The cell "one two" of a table with text behind it is edited and "!" typed into it.
+    fn typed_into_cell(tag: &str) -> Fx {
+        let mut fx = Fx::table(tag);
+        fx.set_text("before\n\n| A | B |\n|---|---|\n| one two | x |\n\nafter\n");
+        fx.edit_cell("one two");
+        fx.type_text("!");
+        assert!(fx.text().contains("| one two! |"), "{}", fx.text());
+        fx
+    }
+
+    fn told(&self, what: &str) -> bool {
+        self.app.toasts.iter().any(|(t, _)| t.contains(what))
+    }
+
+    /// The editing ended with the message, and keys typed now change nothing.
+    fn assert_editing_ended(&mut self, note: &str) {
+        assert!(self.editor().editing_cell().is_none(), "the editing ended");
+        assert!(self.told(&crate::i18n::tr("table-changed-ended")), "{:?}", self.app.toasts);
+        assert!(!self.has_focus(), "the text box does not get the keyboard");
+        self.type_text("z");
+        self.type_text("y");
+        assert_eq!(self.text(), note);
+    }
+}
+
+// spec: EDIT-512
+// Break: do not call `grid_follow`: the next key writes the cell's text into the row that was put in.
+#[test]
+fn edit_512_a_row_put_in_above_by_another_program_ends_the_editing_of_the_cell() {
+    let _day = crate::time::pin_now(1_798_761_600);
+    let mut fx = Fx::table("grid-follow-row");
+    fx.autosave_stamps();
+    fx.edit_cell("one two");
+    let now = fx.text().replace("| one two |", "| new | y |\n| one two |");
+    std::fs::write(fx.dir.join(NOTE), &now).unwrap();
+    fx.app.rescan();
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), now, "the note was read again");
+    fx.assert_editing_ended(&now);
+}
+
+// spec: EDIT-512
+// Break: drop the editing whenever the note changed, or keep the old number of the table: the typing stops, or goes into the new table.
+#[test]
+fn edit_512_a_table_put_in_above_moves_the_editing_along() {
+    let mut fx = Fx::table("grid-follow-table-above");
+    fx.edit_cell("one two");
+    fx.type_text("!");
+    let now = format!("| C |\n|---|\n| q |\n\n{}", fx.text());
+    fx.set_text(&now);
+    fx.type_text("?");
+    assert_eq!(fx.text(), now.replace("| one two! |", "| one two!? |"));
+    assert!(fx.editor().editing_cell().is_some() && fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512
+// Break: go on with the cell's row and column when its table is not found unchanged: the row below gets the text.
+// Break: leave the `let_keyboard_go` check out of `keyboard_guard`: the text box gets the keyboard.
+#[test]
+fn edit_512_a_deleted_row_ends_the_editing_and_nothing_is_written() {
+    let mut fx = Fx::table("grid-follow-row-deleted");
+    fx.set_text(TWO_ROWS);
+    fx.edit_cell("one two");
+    let now = TWO_ROWS.replace("| one two | x |\n", "");
+    fx.set_text(&now);
+    fx.assert_editing_ended(&now);
+}
+
+// spec: NAV-037, EDIT-512
+// Break: keep `let_go` valid for good: the keyboard that vanishes later stays nowhere.
+#[test]
+fn nav_037_a_later_loss_of_the_keyboard_still_goes_to_the_note() {
+    let mut fx = Fx::table("grid-follow-later-loss");
+    fx.set_text(TWO_ROWS);
+    fx.edit_cell("one two");
+    fx.set_text(&TWO_ROWS.replace("| one two | x |\n", ""));
+    assert!(!fx.has_focus(), "the dropped cell leaves the keyboard nowhere");
+    // a widget that is never drawn takes the keyboard and loses it again
+    fx.hl.ctx().memory_mut(|m| m.request_focus(egui::Id::unique("gone")));
+    fx.hl.frames(&mut fx.app, 4);
+    assert!(fx.has_focus(), "the guard gives the keyboard to the note");
+}
+
+// spec: EDIT-512
+// Break: take the first table with the same bytes: the copy gets the text, which nobody can tell from the edited one.
+#[test]
+fn edit_512_a_second_copy_of_the_table_ends_the_editing() {
+    let mut fx = Fx::table("grid-follow-twice");
+    fx.edit_cell("one two");
+    let now = format!("before\n\n{ONE_TABLE}\n{ONE_TABLE}");
+    fx.set_text(&now);
+    fx.assert_editing_ended(&now);
+}
+
+// spec: EDIT-512
+// Break: end the editing whenever the note changed: a change elsewhere, or the save's properties, stops the typing.
+#[test]
+fn edit_512_changes_elsewhere_and_a_save_leave_the_editing_alone() {
+    let _day = crate::time::pin_now(1_798_761_600);
+    let mut fx = Fx::typed_into_cell("grid-follow-elsewhere");
+    let now = fx.text().replace("before", "first\n\nbefore");
+    fx.set_text(&now);
+    fx.type_text("?");
+    let now = fx.text().replace("after", "after all");
+    fx.set_text(&now);
+    fx.type_text("1");
+    fx.autosave_stamps();
+    fx.type_text("2");
+    assert!(fx.text().contains("| one two!?12 | x |"), "{}", fx.text());
+    assert!(fx.text().contains("first\n\nbefore") && fx.text().contains("after all"), "{}", fx.text());
+    assert!(fx.editor().editing_cell().is_some() && fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512
+// Break: drop the pending change without naming its text, or write it: the typed text is lost, or lands in the new row.
+#[test]
+fn edit_512_a_key_typed_as_the_change_comes_is_named_and_not_written() {
+    let mut fx = Fx::typed_into_cell("grid-follow-same-frame");
+    let now = fx.text().replace("| one two! |", "| new | y |\n| one two! |");
+    fx.hl.frame(&mut fx.app, vec![Event::Text("?".into())]);
+    assert!(!fx.text().contains('?'), "the text is not written yet");
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = (now.clone()).into();
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), now);
+    assert!(fx.editor().editing_cell().is_none());
+    assert!(fx.told("not written") && fx.told("one two!?"), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512, EDIT-021
+// Break: leave `before` of the editing as it was: one undo takes the change of the other program back with the typing.
+#[test]
+fn edit_512_undo_takes_the_typing_back_and_keeps_the_change_from_outside() {
+    let mut fx = Fx::typed_into_cell("grid-follow-undo");
+    let outside = fx.text().replace("before", "first\n\nbefore");
+    fx.set_text(&outside);
+    fx.type_text("?");
+    fx.hl.frame(&mut fx.app, vec![ESC]);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.text().contains("| one two!? |"), "{}", fx.text());
+    let mut text = fx.text();
+    fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut text);
+    assert_eq!(text, outside);
+}
+
+// spec: EDIT-512, EDIT-506
+// Break: compare with the drawn note and not with the one the app wrote: the formula looks like a change from outside and ends the editing.
+#[test]
+fn edit_512_a_formula_the_app_writes_into_the_edited_cell_is_no_change_from_outside() {
+    let mut fx = Fx::table("grid-follow-formula");
+    fx.edit_cell("one two");
+    let before = fx.text();
+    let after = before.replace("| one two |", "| one two$x^2$ |");
+    let cell = "one two$x^2$";
+    let ctx = fx.hl.ctx().clone();
+    let tab = &mut fx.app.tabbar.tabs[fx.app.tabbar.active];
+    assert!(tab.editor.edits_cell(Path::new(NOTE), &before, (0, 1, 0)));
+    tab.editor.insert_formula_in_cell(&ctx, (0, 1, 0), (cell, cell.len()), (&before, &after));
+    fx.set_text(&after);
+    fx.type_text("z");
+    assert_eq!(fx.text(), after.replace("$x^2$ |", "$x^2$z |"));
+    assert!(fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512, EDIT-025
+// Break: apply the button's change to the table with its number: the row of a table that changed meanwhile is deleted.
+#[test]
+fn edit_512_a_table_button_does_nothing_when_the_table_changed_before_it_was_done() {
+    let mut fx = Fx::table("grid-follow-button");
+    fx.set_text(TWO_ROWS);
+    let (_, at) = fx.hl.text.iter().find(|(t, _)| t == "3").cloned().expect("the row is painted");
+    let at = at + egui::Vec2::new(4.0, 6.0);
+    fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(at)]);
+    fx.hl.frames(&mut fx.app, 2);
+    let buttons = fx.hl.ctx().data(|d| d.get_temp::<Vec<(String, egui::Rect)>>(fx.editor_id().with("table-buttons"))).unwrap_or_default();
+    let button = buttons.iter().find(|(n, _)| n == "delete-row").expect("the button is shown").1.center();
+    let press = |pressed| vec![Event::PointerMoved(button), Event::PointerButton { pos: button, button: PointerButton::Primary, pressed, modifiers: NONE }];
+    fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(button)]);
+    fx.hl.frame(&mut fx.app, press(true));
+    fx.hl.frame(&mut fx.app, press(false));
+    assert_eq!(fx.text(), TWO_ROWS, "the change is done by the next frame");
+    let now = TWO_ROWS.replace("| 3 | 4 |", "| new | y |\n| 3 | 4 |");
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = (now.clone()).into();
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), now);
+    assert!(fx.told(&crate::i18n::tr("table-changed-nothing")), "{:?}", fx.app.toasts);
+}
+
+const OTHER: &str = "Other.md";
+const OTHER_TEXT: &str = "other\n\n| C | D |\n|---|---|\n| one two | y |\n";
+
+impl Fx {
+    /// [`Fx::typed_into_cell`], with a second note that has a table too.
+    fn typed_beside_another_note(tag: &str) -> Fx {
+        let mut fx = Fx::with_files(tag, CELLS, &[(OTHER, OTHER_TEXT)]);
+        fx.app.cfg.live_preview = true;
+        fx.hl.frames(&mut fx.app, 4);
+        fx.edit_cell("one two");
+        fx.type_text("!");
+        assert!(fx.text().contains("| one two! |"), "{}", fx.text());
+        fx
+    }
+
+    /// Open the other note in the same tab, as what asks for the keyboard does, and see that it is left as it is.
+    fn open_other(&mut self) {
+        self.app.open_new_note(Path::new(OTHER), false);
+        self.hl.frames(&mut self.app, 4);
+        assert!(self.editor().editing_cell().is_none(), "no cell is edited");
+        assert!(self.has_focus(), "the text box has the keyboard");
+        assert_eq!(self.app.notes.get(Path::new(OTHER)).unwrap().text.as_str(), OTHER_TEXT);
+    }
+}
+
+// spec: EDIT-512, EDIT-021
+// Break: treat another note as a change from outside: a message that is not true, and the keyboard the note asked for is taken away.
+#[test]
+fn edit_512_another_note_in_the_tab_ends_the_editing_without_a_word_and_keeps_the_keyboard() {
+    let mut fx = Fx::typed_beside_another_note("grid-follow-other");
+    fx.open_other();
+    assert!(fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+    let mut text = fx.text();
+    fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut text);
+    assert_eq!(text, CELLS);
+}
+
+// spec: EDIT-512
+// Break: drop what was not written without a word, or write it: the key is lost unnoticed, or lands in the other note's table.
+#[test]
+fn edit_512_a_key_typed_as_another_note_opens_is_named_and_not_written() {
+    let mut fx = Fx::typed_beside_another_note("grid-follow-other-key");
+    fx.hl.frame(&mut fx.app, vec![Event::Text("?".into())]);
+    fx.open_other();
+    assert!(!fx.text().contains('?'), "{}", fx.text());
+    let said = crate::i18n::tr_args("table-left-typed", &[("text", "one two!?")]);
+    assert!(fx.told(&said), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512
+// Break: do not tell the editor of the rename: the renamed note counts as another one and the editing ends.
+#[test]
+fn edit_512_a_rename_of_the_note_leaves_the_editing_alone() {
+    let mut fx = Fx::table("grid-follow-rename");
+    fx.edit_cell("one two");
+    fx.type_text("!");
+    fx._tree = None;
+    fx.app.rename(Path::new(NOTE), "Renamed").unwrap();
+    fx.hl.frames(&mut fx.app, 3);
+    fx.type_text("?");
+    let text = fx.app.notes.get(Path::new("Renamed.md")).unwrap().text.clone();
+    assert!(text.contains("| one two!? | x |"), "{}", text.as_str());
+    assert!(fx.editor().editing_cell().is_some() && !fx.told(&crate::i18n::tr("table-changed-ended")), "{:?}", fx.app.toasts);
 }

@@ -17,6 +17,8 @@ struct Rig {
     commands: Vec<ViewportCommand>,
     /// whether the editor ever said it changed the text
     changed: bool,
+    /// why Change type is off
+    type_off: Option<String>,
     _d: test_dir::TestDir,
 }
 
@@ -28,7 +30,7 @@ impl Rig {
         let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
         ed.request_focus = true;
         let h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
-        let mut rig = Rig { h, ed, v, text: text.to_string(), undo: Default::default(), commands: vec![], changed: false, _d: d };
+        let mut rig = Rig { h, ed, v, text: text.to_string(), undo: Default::default(), commands: vec![], changed: false, type_off: None, _d: d };
         rig.undo.of(Path::new(REL)).checkpoint(text);
         rig.frame(vec![]);
         rig.frame(vec![]);
@@ -40,12 +42,13 @@ impl Rig {
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 900.0))), time: Some(self.h.time), events, ..Default::default() };
         let (ed, v, text, undo) = (&mut self.ed, &self.v, &mut self.text, &mut self.undo);
         let changed = &mut self.changed;
+        let type_off = self.type_off.clone();
         let mut out = self.h.ctx.run_ui(raw, |ui| {
             crate::overlay::begin_frame(ui.ctx());
             egui::CentralPanel::default().show(ui, |ui| {
                 *changed |= ed.show(ui, text, v, Note { rel: Path::new(REL), undo }, &EditorFonts::uniform(15.0), false).0;
             });
-            if let Some(pick) = popup::show(ui.ctx(), Env::default(), Some((Path::new(REL), ed.id, text))) {
+            if let Some(pick) = popup::show(ui.ctx(), Env { type_off: type_off.clone(), ..Env::default() }, Some((Path::new(REL), ed.id, text))) {
                 ed.menu_pick(pick);
             }
         });
@@ -340,6 +343,28 @@ fn edit_327_the_arrow_keys_reach_the_entries_and_show_them() {
     assert!(!r.shown(&label("menu-preview")) && !r.shown(&label("menu-insert")), "{:?}", r.h.texts);
     r.frame(vec![Event::Text("x".into())]);
     assert_eq!(r.text.matches('x').count(), 1, "the text has the keys again: {:?}", r.text);
+}
+
+// spec: EDIT-326
+#[test]
+fn edit_326_the_reason_of_a_greyed_entry_of_the_first_level_is_shown_where_the_pointer_rests() {
+    for name in ["menu-turn-into-note", "menu-change-type"] {
+        let mut r = Rig::new("m326h", TEXT);
+        r.type_off = Some("the reason of the type".into());
+        r.right_click("two", 1);
+        let why = if name == "menu-change-type" { "the reason of the type".to_string() } else { label("menu-off-no-selection") };
+        assert!(!r.shown(&why), "{name}");
+        r.hover(&label(name));
+        // 0.05 s a frame by the rig's clock: far longer than a tooltip waits
+        for _ in 0..60 {
+            r.frame(vec![]);
+        }
+        assert!(r.shown(&why), "{name}: {:?}", r.h.texts);
+        // the menu still closes: Escape
+        r.key(egui::Key::Escape);
+        r.frame(vec![]);
+        assert!(!r.shown(&label(name)), "{name}: {:?}", r.h.texts);
+    }
 }
 
 // spec: EDIT-327, PERF-030

@@ -123,6 +123,12 @@ impl AddonsApp {
         self.env.installer.manifest(id)
     }
 
+    /// [`AddonsApp::manifest`] with its labels in English, for a search that finds them in both languages; none for an
+    /// add-on without texts of its own (LANG-028).
+    pub fn english_manifest(&self, id: &str) -> Option<Manifest> {
+        self.env.installer.english_manifest(id)
+    }
+
     /// Why the note layouts of add-on `id` cannot be used, or none: a family of an address book that owns a key of the matching (EXT-114),
     /// two of its families that cannot live together (EXT-111), or a family that collides with one of another installed add-on (EXT-095,
     /// EXT-111, for every pair of families, one of each). The host's check of a declaration, made when an add-on is to be started.
@@ -518,6 +524,9 @@ impl AddonsApp {
         self.scheduler.forget(id, account);
         self.drop_waiting_of_account(id, account);
         forget_redirects(id, account);
+        if let Err(e) = crate::extension::lists::kept::forget(&self.env.data_root, id, account) {
+            tracing::warn!(extension = %id, "the kept lists of the removed account could not be removed: {e}");
+        }
         // the account's rows and its token leave the index, whether or not the helper runs (FRG-010): a wired add-on drops them from its index in memory and saves it, one
         // that is not wired (switched off) has them taken out of its index file and of the index in memory that its next wiring takes up again
         match self.wired.get_mut(id) {
@@ -659,16 +668,17 @@ impl AddonsApp {
         Ok(record)
     }
 
-    /// The add-on has a run or a retention going, something waits for it, or a request that was sent under an earlier binding of the services to a vault is still
-    /// open: what is asked for now waits behind it (EXT-412).
+    /// The add-on has a run or a retention going, something waits for it, or a request that a run has to wait for is still open: what is asked for now waits
+    /// behind it (EXT-412).
     pub(super) fn waits_for_others(&self, id: &str) -> bool {
-        self.is_preparing(id) || self.scheduler.busy_for(id) || self.queue.has_any(id) || self.earlier_request_open(id)
+        self.is_preparing(id) || self.scheduler.busy_for(id) || self.queue.has_any(id) || self.request_in_the_way(id)
     }
 
     /// A request of add-on `id` that was sent under an earlier binding of its services than the bound one has not ended (EXT-411, EXT-412): its `vault/*` requests of
-    /// a run that starts now would be refused, and the interval of the run lost.
-    pub(super) fn earlier_request_open(&self, id: &str) -> bool {
-        self.hosts.get(id).is_some_and(|r| r.services.earlier_open())
+    /// a run that starts now would be refused, and the interval of the run lost. The same for a request about its caches, of any binding: the window asks for them
+    /// when the add-on has started and when the data usage is opened, and the add-on answers a run `busy` until it has asked the host for their size.
+    pub(super) fn request_in_the_way(&self, id: &str) -> bool {
+        self.hosts.get(id).is_some_and(|r| r.services.earlier_open() || r.services.caches_open())
     }
 
     /// The refusals of a sync of an account that has a run or a retention of its own going: they hold whether or not the sync would have to wait.
@@ -685,6 +695,8 @@ impl AddonsApp {
 
     /// The run itself: the services are bound to `vault`, the proposals the host accepted and has not written are named to it and the scheduler asks the add-on.
     fn begin_sync(&mut self, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), record: &Account, env: &RunEnv) -> Result<(), String> {
+        // no run starts while the folder of the vault is gone (DATA-050)
+        crate::vault::place::check(vault).map_err(|e| e.to_string())?;
         let addons_folder = self.addons_folder_for(vault);
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);

@@ -186,6 +186,8 @@ pub struct ForgeState {
     pub ui: HashMap<ForgeRef, ListUi>,
     /// The controls drawn in the last frame, by name (the UI tests find them here).
     pub rects: Vec<(String, eframe::egui::Rect)>,
+    /// The pane of the view that is being drawn (FRG-315).
+    pub place: super::view::Place,
     /// Seconds since 1970, set by the window every frame (a test sets it: nothing here reads the clock).
     pub now: i64,
     /// The helper runs; false: the views say "not running" and show what they have.
@@ -281,6 +283,7 @@ impl ForgeState {
             too_big: HashSet::new(),
             ui: HashMap::new(),
             rects: Vec::new(),
+            place: super::view::Place::ONLY,
             now: 0,
             running: true,
             addon_note: None,

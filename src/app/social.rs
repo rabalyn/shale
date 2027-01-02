@@ -18,7 +18,7 @@ impl ShaleApp {
             id: self.tabbar.tabs.get(self.tabbar.active).map(|t| t.id).unwrap_or(0),
             feed,
             last: self.cfg.social_last.clone(),
-            keys: self.modal.is_none(),
+            keys: self.modal.is_none() && self.pane_has_keys(),
             vault: self.vault.as_ref().map(|v| v.root.clone()),
             media: self.media.clone(),
         };

@@ -1,0 +1,24 @@
+format = 1
+name = "KNX IP interface"
+description = "Connects a computer on the network to the KNX bus."
+role = "other"
+picture = "knx"
+way = "support"
+keywords = ["programming"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "right"
+label = "LAN"

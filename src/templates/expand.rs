@@ -426,18 +426,27 @@ fn quote_prefix(line: &str) -> String {
     }
 }
 
-/// A line `answer` of a group block (a group picked with all its people) for a tick line of an attendee list (`> - [ ]
-/// {{people:…}}`, the placeholder `toks[k]` alone behind its marker): it goes into the list as a quote inside it, and not behind
-/// the marker (PPL-042).
-fn group_on_box_line(toks: &[Token<'_>], k: usize, answer: &str) -> Option<String> {
+/// A line `answer` of a group block (a group picked with all its people) for a line that holds only the placeholder `toks[k]`
+/// behind a list marker: the block takes the place of the marker. Behind a tick box its people get open boxes (PPL-080); in an
+/// attendee list (`> - [ ] {{people:…}}`) it goes into the list as a quote inside it (PPL-042). None: any other line.
+fn group_on_marker_line(toks: &[Token<'_>], k: usize, answer: &str) -> Option<String> {
     let text_of = |t: &Token<'_>| match t {
         Token::Text(s) => Some(s.to_string()),
         Token::Ph(..) => None,
     };
     let before: String = toks[..k].iter().map(text_of).collect::<Option<_>>()?;
-    let marks = before.strip_suffix("- [ ] ").filter(|m| m.trim_end().ends_with('>'))?;
     let alone = toks[k + 1..].iter().all(|t| text_of(t).is_some_and(|s| s.trim().is_empty()));
-    (alone && answer.starts_with("> ")).then(|| crate::callout::attendees::group_lines(answer, marks, "\n"))
+    let unboxed = before.strip_suffix("[ ] ");
+    let marker = unboxed.unwrap_or(&before);
+    let marks = ["- ", "* ", "+ "].iter().find_map(|m| marker.strip_suffix(*m))?;
+    if !alone || !answer.starts_with("> ") {
+        return None;
+    }
+    if marks.trim().is_empty() {
+        let person = answer.strip_prefix("> - ").filter(|p| unboxed.is_some() && !p.starts_with("[ ] "));
+        return Some(person.map_or_else(|| format!("{marks}{answer}"), |p| format!("{marks}> - [ ] {p}")));
+    }
+    (unboxed.is_some() && marks.trim_end().ends_with('>')).then(|| crate::callout::attendees::group_lines(answer, marks, "\n"))
 }
 
 /// A value of several lines in the body: in a callout or a quote every line gets the `> ` of the line it is in (TPL-081, TPL-104).
@@ -656,7 +665,7 @@ impl Expander<'_> {
             Token::Text(_) => None,
         })?;
         for (j, l) in lines.iter().enumerate() {
-            match group_on_box_line(&toks, k, l) {
+            match group_on_marker_line(&toks, k, l) {
                 Some(block) => out.push_str(&block),
                 None => self.body_tokens(line, &toks, Some((k, l)), out, cursor),
             }

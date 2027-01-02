@@ -207,6 +207,7 @@ impl Validate for Manifest {
         }
         crate::v1::check_sinks(&self.sinks)?;
         crate::v1::check_link_manifest(self)?;
+        crate::v1::check_shared_lists_manifest(self)?;
         crate::v1::check_importers(&self.importers)?;
         crate::v1::check_state_decls(&self.state)?;
         if let Some(storage) = &self.storage {
@@ -436,12 +437,16 @@ mod tests {
             engines: vec![],
             file_formats: vec![],
             templates: vec![],
+            shape_sets: vec![],
             catalogue: None,
             links: vec![],
             default_enabled: false,
             icon: None,
             name: None,
             note_types: vec![],
+            languages: vec![],
+            shared_lists: None,
+            icon_pack: None,
         };
         assert!(m.validate().is_ok());
         m.id = "Mail/../".into();

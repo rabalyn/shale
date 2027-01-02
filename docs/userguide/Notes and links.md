@@ -16,7 +16,8 @@ Back to [[Start here]].
   "Create notes from red links next to the current note"). While you type `[[`, the last entry of the
   list, "+ Create “name”", makes the note at once (named the same way) and the link points at it; the
   note is not opened, so you go on typing.
-- **Where a missing note is made.** A click on a red link (or `gt` in Vim-lite) asks first, in the box of the command palette,
+- **By keyboard**, **Alt+Enter** follows the link under the cursor like a click.
+- **Where a missing note is made.** A click on a red link (or Alt+Enter, or `gt` in Vim-lite) asks first, in the box of the command palette,
   where to make the note: **Use <person>** when a person of an address book has that name (also written "Last, First"; the link then
   points at the person and keeps what you wrote as its text), **New person in <address book>**, **New note in <usual folder>** and
   **New note in another folder…**. Enter alone takes the first line; Esc makes nothing. On a line under an **Attendees** heading
@@ -45,6 +46,7 @@ Back to [[Start here]].
   wins, as with two notes of one name, and the tooltip says so. A name with `/`, `|`, `#`, `[` or `]`
   cannot be a link and is ignored. A rename keeps such links working. A link written with an alias
   shows the alias as its text in the site, the PDF and the Word file (`[[Note|Text]]` shows its text). Blanks around the `|` do not count: `[[myNiceLink | Link A]]` links `myNiceLink` and shows just `Link A`, with no gap, in the Markdown preview and the reading view; the text you typed is not changed.
+- The outgoing links of the right sidebar also list the note's **external links** (web and mail addresses, those of the properties first, each once); click one, or press Enter on it, to open it.
 - Web links `[text](https://…)` open in your browser. A Markdown link or image may have a title,
   `[x](Note.md "title")`, `[x](Note.md 'title')` or `[x](Note.md (title))`: it is a link like any
   other, and renaming or moving what it points to changes only the address, never the title.
@@ -198,13 +200,15 @@ the new name; text that stays unsaved for a few seconds is also put into the rec
 busy with the files, Shale waits for it first, and only that wait has **Cancel**.
 A name with a character that does not work on Windows (such as `:` or `?`) is not refused: the file gets
 a name without it and the message says so ([[Vault settings]]).
+On Windows a folder cannot be moved or renamed while another program has a file of it open. Shale then names the file and leaves everything where it is: close it there and move again. On every system, a note or drawing that cannot be read during a rename is named too, because its links still have the old name.
 
 If a move fails in the middle and an open note, drawing, text file or diagram is then neither at the old nor at the new place, Shale makes no file for it at a
 guessed place. It stays open, and above it stands **Save as…**: pick a folder and a name, and its content is written into a new file there (never over one
 that exists). A missing ending is added, so the file stays of the same kind. Only you can read the new file, and from then on it is a file like any other. A
 diagram with changes may need a moment until they are checked; then choose **Save as…** again.
 Until you have saved it, Shale treats the file as not saved, even if you typed nothing: closing Shale puts it into the recovery folder, and switching the vault
-or moving or trashing its folder is refused.
+or moving or trashing its folder is refused. If a new file comes to the old place meanwhile (a new note of that name, a
+sync), both are kept: yours becomes a conflict copy at the next save.
 
 # The note menu
 

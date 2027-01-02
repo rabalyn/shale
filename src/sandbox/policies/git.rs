@@ -365,13 +365,35 @@ fn goes_elsewhere(run: &GitRun) -> bool {
         }
     }
     // `proxy`, `sshCommand` and `insteadOf` in a config the person has (they can rewrite an address to another host or port)
-    let configs = config_reads(run, false);
-    let config_says = configs.iter().filter(|f| f.is_file()).any(|f| {
-        let text = crate::fsutil::read_to_string(f).unwrap_or_default().to_ascii_lowercase();
-        ["proxy", "sshcommand", "insteadof"].iter().any(|k| text.contains(k))
-    });
-    config_says || home(run.env).is_some_and(|h| ssh_config_redirects(&h.join(".ssh").join("config")))
+    config_names(run, &["proxy", "sshcommand", "insteadof"]) || home(run.env).is_some_and(|h| ssh_config_redirects(&h.join(".ssh").join("config")))
 }
+
+/// Whether a file of the person's git configuration, or one it includes, has one of `words` (in lower case) anywhere.
+fn config_names(run: &GitRun, words: &[&str]) -> bool {
+    config_reads(run, false).iter().any(|f| file_names(f, words))
+}
+
+fn file_names(file: &Path, words: &[&str]) -> bool {
+    file.is_file() && {
+        let text = crate::fsutil::read_to_string(file).unwrap_or_default().to_ascii_lowercase();
+        words.iter().any(|w| text.contains(w))
+    }
+}
+
+/// Whether git may use another address than the one the remote has in the configuration: an `insteadOf` or `pushInsteadOf` of the
+/// person's files, of the repository's own `config` (or a file it includes, which is not followed here) or of the `GIT_CONFIG_KEY_<n>` variables.
+/// It can turn an https address into one of ssh.
+fn may_rewrite_addresses(run: &GitRun) -> bool {
+    let own = [run.dir.join(".git")];
+    let repositories = if run.git_dirs.is_empty() { &own[..] } else { run.git_dirs };
+    let variables = run.env("GIT_CONFIG_COUNT").and_then(|n| n.to_str()?.parse::<usize>().ok()).unwrap_or(0).min(MAX_CONFIG_VARIABLES);
+    config_names(run, &["insteadof"])
+        || repositories.iter().any(|d| file_names(&d.join("config"), &["insteadof", "[include"]))
+        || (0..variables).any(|n| run.env(&format!("GIT_CONFIG_KEY_{n}")).is_some_and(|k| k.to_string_lossy().to_ascii_lowercase().contains("insteadof")))
+}
+
+/// The most `GIT_CONFIG_KEY_<n>` variables that are looked at.
+const MAX_CONFIG_VARIABLES: usize = 1000;
 
 /// Does an ssh config file set a port or a proxy, or include or select other settings?
 fn ssh_config_redirects(file: &Path) -> bool {
@@ -484,29 +506,95 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
     p.unix_sockets = remote_sockets(run);
     p.ports.sort_unstable();
     p.ports.dedup();
-    if let Some(home) = home(run.env) {
+    // a remote whose address is not understood keeps what ssh needs
+    let ssh_may_run = !matches!(remote, Remote::Web(_)) || may_rewrite_addresses(run);
+    if ssh_may_run {
         // the whole folder, not a list of its files (SEC-083): what ssh reads there is named by `~/.ssh/config` (`Include` with
         // patterns, `IdentityFile` and `CertificateFile` with `%` tokens, `ControlPath`), by the `core.sshCommand` that the
         // wizard stores in the repository for the key it made, and by the default key names; a list that misses one makes a
         // sync fail to sign in with no sign of why. What bounds the exposure is that the only programs a run starts
         // are now git, ssh and git-lfs: no credential helper, ssh command or remote program named by the repository
         // (SEC-029, SEC-084, SEC-085).
-        let ssh = home.join(".ssh");
-        p.read.push(ssh.clone());
-        p.write.push(ssh.join("known_hosts"));
-        p.write.push(home.join(".git-credentials"));
-        p.read.push(home.join(".git-credentials"));
-        if cfg!(target_os = "macos") {
-            p.read.push(home.join("Library").join("Keychains"));
-        }
+        // An https or http remote starts no ssh, so its run gets none of it, unless a rewrite of addresses may make it one of ssh.
+        add_ssh(&mut p, run);
     }
-    if let Some(x) = xdg_git(run.env) {
-        p.write.push(x.join("credentials"));
+    let [own, xdg] = credential_files(run.env);
+    if let Some(file) = own {
+        p.write.push(file.clone());
+        p.read.push(file);
+    }
+    if cfg!(target_os = "macos") {
+        p.read.extend(home(run.env).map(|h| h.join("Library").join("Keychains")));
+    }
+    p.write.extend(xdg);
+    p
+}
+
+/// The default files of git's `store` credential helper: `~/.git-credentials`, and `credentials` in the folder of git's configuration.
+pub(crate) fn credential_files(env: &dyn Fn(&str) -> Option<OsString>) -> [Option<PathBuf>; 2] {
+    [home(env).map(|h| h.join(".git-credentials")), xdg_git(env).map(|x| x.join("credentials"))]
+}
+
+/// The git of a transfer (SEC-121): it works in Shale's own repository of this run (`run.dir`) and its temporary folder, reads the object
+/// folder `objects` of the vault's repository and the certificate files `tls` that the settings of the run name, and nothing else of the
+/// vault or of the person's git: no configuration, no credential file, no folder of `PATH`. Over ssh it also gets what ssh needs. The
+/// folders of `run.git_dirs` (the vault) are only places that a remote in a folder may not be in.
+pub fn transfer(run: &GitRun, remote: &Remote, objects: &Path, tls: &[PathBuf], askpass: Option<PathBuf>) -> Policy {
+    let mut p = narrow_base(run.program, Need::GIT);
+    p.read.extend(install_roots(run.program));
+    p.read.extend(run.variable_files());
+    p.read.push(objects.to_path_buf());
+    p.lent.push(objects.to_path_buf());
+    p.write.push(run.dir.to_path_buf());
+    p.write.push(run.temp_dir());
+    p.env = Env::Inherit;
+    let need = match remote {
+        Remote::Local(path) => {
+            // git starts its other half for the remote through the shell
+            p.read.extend(run.path_dirs());
+            match remote_folder(run, path) {
+                Ok(folder) => {
+                    p.read.push(folder.clone());
+                    p.write.push(folder);
+                }
+                Err(why) => tracing::warn!(remote = %path.display(), "the remote folder {} is not a git repository Shale may write to: {why}", path.display()),
+            }
+            return p;
+        }
+        Remote::Ssh(_) => Need::GIT_SSH,
+        Remote::Web(_) => Need::GIT_WEB,
+        Remote::Unknown => Need::GIT_ANY,
+    };
+    p.network = true;
+    add_etc(&mut p.read, need);
+    if matches!(remote, Remote::Ssh(_)) {
+        p.read.extend(run.path_dirs());
+        add_ssh(&mut p, run);
+        p.unix_sockets.extend(agent_socket(run));
+    } else {
+        p.read.extend(tls.iter().cloned());
+    }
+    // only a git that may ask Shale for a login gets the way to it
+    p.unix_sockets.extend(askpass.clone());
+    p.askpass_endpoint = askpass;
+    p
+}
+
+/// What ssh reads of the person's: `~/.ssh` (its `known_hosts` may be appended to) and the files that `GIT_SSH_COMMAND` names.
+fn add_ssh(p: &mut Policy, run: &GitRun) {
+    if let Some(home) = home(run.env) {
+        let ssh = home.join(".ssh");
+        p.write.push(ssh.join("known_hosts"));
+        p.read.push(ssh);
     }
     if let Some(cmd) = run.env("GIT_SSH_COMMAND") {
         p.read.extend(ssh_command_files(&cmd.to_string_lossy()));
     }
-    p
+}
+
+/// The socket of the person's ssh-agent.
+fn agent_socket(run: &GitRun) -> Option<PathBuf> {
+    run.env("SSH_AUTH_SOCK").map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
 /// The unix sockets a remote operation needs: the folder of Shale's askpass channel (the helper that is Shale itself asks the
@@ -514,8 +602,7 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
 /// sockets of the name lookup (it has the network).
 fn remote_sockets(run: &GitRun) -> Vec<PathBuf> {
     let askpass = crate::git::askpass_channel::root().ok();
-    let agent = run.env("SSH_AUTH_SOCK").map(PathBuf::from).filter(|p| p.is_absolute());
-    askpass.into_iter().chain(agent).chain(crate::sandbox::curl::resolver_sockets()).collect()
+    askpass.into_iter().chain(agent_socket(run)).chain(crate::sandbox::curl::resolver_sockets()).collect()
 }
 
 /// A run of git that only asks about itself (`git --version`, `git-lfs version` of a freshly installed copy in `root`):

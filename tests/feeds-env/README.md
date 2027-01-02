@@ -41,10 +41,10 @@ Verdicts: **served** (GoToSocial answers as Shale reads it), **differs** (answer
 | 21 | `POST /api/v1/polls/{id}/votes` | mastodon.rs:489 | JSON `choices` (numbers) | the poll | JSON numbers are read (`internal/api/client/polls/polls_vote.go:142`) | served |
 | 22 | `GET /api/v1/scheduled_statuses` | mastodon.rs:497 | | `id`, `scheduled_at`, `params{text,visibility,poll}`, `media_attachments[]` | the model `scheduledStatus` has exactly these (`internal/api/model/scheduledstatus.go`) | served (limits: 25 a day, 300 in all: `docs/configuration/statuses.md`) |
 | 23 | `DELETE /api/v1/scheduled_statuses/{id}` | mastodon.rs:508 | | nothing | served | served |
-| 24 | `GET /api/v1/notifications` | notifications.rs:300, :318 | `limit`, `max_id`, `min_id` | `id`, `type`, `created_at`, `account`, `status` | served; ids are ULIDs ("sequential IDs (bigger = newer)") | differs: ids are not numbers, see 27 |
+| 24 | `GET /api/v1/notifications` | notifications.rs:300, :318 | `limit`, `max_id`, `min_id` | `id`, `type`, `created_at`, `account`, `status` | served; ids are ULIDs ("sequential IDs (bigger = newer)"), which Shale reads as text | served |
 | 25 | notification types | notifications.rs:254 to :267 | | `mention`, `status`, `reblog`, `favourite`, `follow`, `follow_request`, `poll`, `update`, `quoted_update`, `quote` | the swagger lists `follow`, `follow_request`, `mention`, `reblog`, `favourite`, `poll`, `status`, `admin.sign_up`; the source also has `update` (`internal/gtsmodel/notification.go:59`); no `quote`, no `quoted_update` | `update` served by documentation; **missing** `quote` (`quote-notifications`); `quoted_update` is not filled (see the report) |
-| 26 | `GET /api/v1/markers?timeline[]=notifications` | notifications.rs:288 | | `notifications.last_read_id` read as a number | served (`internal/api/client/markers/markersget.go`), but the id is a ULID | differs, see 27 |
-| 27 | `POST /api/v1/markers` | notifications.rs:330 | JSON `notifications.last_read_id`, only digits are accepted (notifications.rs:327) | nothing | served (JSON is bound, `markerspost.go`); a ULID is refused by Shale ("bad notification id"), and a ULID read as a number counts as 0 (notifications.rs:278, :289), so no dot is ever shown | **missing** (`notification-ids`) |
+| 26 | `GET /api/v1/markers?timeline[]=notifications` | notifications.rs:288 | | `notifications.last_read_id` read as text | served (`internal/api/client/markers/markersget.go`); the id is a ULID | served |
+| 27 | `POST /api/v1/markers` | notifications.rs:330 | JSON `notifications.last_read_id`, the id as the server gave it (letters and digits) | nothing | served (JSON is bound, `markerspost.go`) | served |
 | 28 | pictures and videos of posts (not the API) | `media_download.rs:19` | `GET` of the address in the answer | the file | the address is `https://social.shale.test/fileserver/…`; **Shale refuses every address that is not public** for pictures and videos (`netguard.rs`, `http_redirect.rs:103`), see "The fence" below | served by GoToSocial, but blocked by the fence |
 
 Not asked by Shale (so not a gap): search, lists' members, edits, bookmarks, follows, tags, filters.
@@ -113,7 +113,7 @@ Invented, believable English: a self-thread of three posts (Grace, the ferry tim
 Done on the host, without Shale: GoToSocial starts as user 1000 with SQLite; accounts, the sign-in by forms, `token`, `code` (a foreign address is
 refused), the whole seed, a second `up` ("already seeded") and `reset`. Anna's Home has 14 posts. Her notifications: two follows, a follow request, three mentions, a
 quote, three favourites, a boost, an edit, and "poll ended" five minutes later. The pictures and the video load, with their descriptions. Every gap of `gaps.json` was asked of
-GoToSocial directly and through the front: the server lacks all seven, the front fills them. The Bluesky stand-in answers over TLS: sign-in, the timeline,
+GoToSocial directly and through the front: the server lacks all six, the front fills them. The Bluesky stand-in answers over TLS: sign-in, the timeline,
 notifications, pictures, the DID document. The stack takes about 260 MB of memory.
 
 Found and corrected there: the clip's mount, the key identifiers of the certificate (Python 3.14 asks for them), accounts that are locked when new, the posts

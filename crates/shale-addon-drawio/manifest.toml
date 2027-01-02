@@ -2,7 +2,7 @@
 # reads the one file the host copied into its read-only input folder (EXT-359) and writes display lists and pictures as new files into its
 # output folder; it has no network, no vault, no credential and no program. A picture at a web address or a file name is never loaded (EXT-361).
 id = "drawio"
-version = "0.9.0"
+version = "0.10.1"
 # the add-on is not installed by default (EXT-227); once it is installed, its files open without a visit to Settings (as the Typst add-on's engine does)
 default_enabled = true
 # the name the host shows
@@ -29,3 +29,29 @@ external_name = "draw.io"
 # a plain `.xml` with one of these root elements is offered as a copy to open as a diagram, never taken over (EXT-518)
 xml_roots = ["mxfile", "mxGraphModel"]
 limits = { max_bytes = 33554432, max_pages = 200, max_items = 20000 }
+
+# The shape sets of the shape shelf (SHAPE-001): device data only, under `shapes/`.
+[[shape_sets]]
+id = "extron"
+name = "Extron"
+dir = "shapes/extron"
+
+[[shape_sets]]
+id = "it"
+name = "IT"
+dir = "shapes/it"
+
+[[shape_sets]]
+id = "audio"
+name = "Audio"
+dir = "shapes/audio"
+
+[[shape_sets]]
+id = "light"
+name = "Lighting"
+dir = "shapes/light"
+
+[[shape_sets]]
+id = "building"
+name = "Building"
+dir = "shapes/building"

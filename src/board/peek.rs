@@ -80,6 +80,8 @@ pub struct Out {
     pub edit: Option<Edit>,
     /// Previous (-1) or Next (1) of the peek of a use (EDIT-152)
     pub step: Option<isize>,
+    /// an entry of the title's menu: what the frame gets wider and taller
+    pub size_by: Vec2,
 }
 
 impl Peek {
@@ -101,6 +103,13 @@ impl Peek {
         }
         peek.uses = Some(UsePeek { used, at });
         Some(peek)
+    }
+
+    /// F6 and Shift+F6 while the frame is open: the keyboard goes from its editor to its title row and back.
+    pub fn turn(&self, ctx: &egui::Context) {
+        let title = self.id.with("title");
+        ctx.memory_mut(|m| m.request_focus(if m.has_focus(title) { self.editor.id } else { title }));
+        ctx.request_repaint();
     }
 
     /// The id of the frame's layer (to put it above a dialog, EDIT-152).
@@ -186,7 +195,11 @@ impl Peek {
             self.pos = Some(pos + shift);
             ctx.request_repaint();
         }
-        if ended {
+        if out.size_by != Vec2::ZERO {
+            self.size = clamp_size(size + out.size_by, screen.size());
+            ctx.request_repaint();
+        }
+        if ended || out.size_by != Vec2::ZERO {
             out.resized = Some(self.size);
         }
         out
@@ -205,6 +218,25 @@ fn step_buttons(ui: &mut Ui, out: &mut Out, label: &str, many: bool) {
         }
         theme::hint(ui, label);
     });
+}
+
+/// How far one entry of the title's menu changes the frame (points).
+const SIZE_STEP: f32 = 40.0;
+
+/// The menu of the title row: the sizes of the frame, and Close.
+fn size_menu(ui: &mut Ui, out: &mut Out) {
+    use crate::i18n::tr;
+    let steps = [(tr("menu-peek-wider"), SIZE_STEP, 0.0), (tr("menu-peek-narrower"), -SIZE_STEP, 0.0), (tr("menu-peek-taller"), 0.0, SIZE_STEP), (tr("menu-peek-lower"), 0.0, -SIZE_STEP)];
+    for (label, x, y) in steps {
+        if ui.button(label).clicked() {
+            out.size_by = Vec2::new(x, y);
+            ui.close();
+        }
+    }
+    if ui.button(tr("menu-peek-close")).clicked() {
+        out.close = true;
+        ui.close();
+    }
 }
 
 /// The title of the note, the priority, "Open" and "×"; the answer is how far the title was dragged.
@@ -236,6 +268,9 @@ fn title_row(ui: &mut Ui, id: Id, out: &mut Out, title: &str, priority: Option<P
             });
         });
     });
+    // by keyboard (F6): the ring, and the menu key with the sizes and Close
+    crate::clickable::focus_ring(ui, &drag);
+    crate::clickable::menu_key::context_menu(&drag, false, |ui| size_menu(ui, out));
     ui.advance_cursor_after_rect(row);
     if drag.dragged() {
         drag.drag_delta()

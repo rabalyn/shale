@@ -157,3 +157,93 @@ fn sync_244_a_contact_note_changed_under_an_old_time_of_change_is_seen() {
     std::fs::File::options().write(true).open(&at).unwrap().set_modified(then).unwrap();
     assert!(why(&check(&v, &[], &["Meeting.md"]).0, "Meeting.md").is_some());
 }
+
+/// A note that cannot be read (not UTF-8) with `body` after its damaged line.
+fn damaged(v: &Path, rel: &str, body: &str) {
+    std::fs::create_dir_all(v.join(rel).parent().unwrap()).unwrap();
+    std::fs::write(v.join(rel), [&b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n"[..], body.as_bytes()].concat()).unwrap();
+}
+
+/// How many note files `run` read to look for what they may link.
+fn link_reads<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    use crate::vault::unread_links::READS;
+    let before = READS.get();
+    let out = run();
+    (out, READS.get() - before)
+}
+
+fn unknown(note: &str) -> Option<guard::Why> {
+    Some(guard::Why::LinkedUnknown(note.into()))
+}
+
+// spec: SYNC-141, #1823
+#[test]
+fn sync_141_each_unreadable_note_is_read_once_and_none_when_every_note_can_be_read() {
+    let v = vault("reads");
+    let files = ["a.png", "b.png", "c.png", "d.png"];
+    for f in files {
+        write(&v, f, "x");
+    }
+    assert_eq!(link_reads(|| check(&v, &[], &files).0), (vec![], 0));
+    damaged(&v, "One.md", "![[a.png]]\n");
+    damaged(&v, "Two.md", "![[b.png]]\n");
+    let (found, reads) = link_reads(|| check(&v, &[], &files).0);
+    assert_eq!(reads, 2, "each note once, not once for each file");
+    assert_eq!((why(&found, "a.png"), why(&found, "b.png"), why(&found, "c.png")), (unknown("One.md"), unknown("Two.md"), None));
+    // a note and no file that is none: nothing is read
+    assert_eq!(link_reads(|| check(&v, &[], &["Meeting.md"]).0).1, 0);
+}
+
+// spec: SYNC-141, SYNC-244, #1823
+#[test]
+fn sync_244_the_kept_list_follows_the_bytes_of_an_unreadable_note_and_its_becoming_readable() {
+    let v = vault("follows");
+    damaged(&v, "Bad.md", "![[a.png]]\n");
+    assert_eq!(why(&check(&v, &[], &["a.png"]).0, "a.png"), unknown("Bad.md"), "a file that is not there, by its name");
+    assert_eq!(why(&check(&v, &[], &["b.png"]).0, "b.png"), None);
+    damaged(&v, "Bad.md", "![[b.png]]\n");
+    assert_eq!(why(&check(&v, &[], &["b.png"]).0, "b.png"), unknown("Bad.md"));
+    write(&v, "b.png", "appears");
+    assert_eq!(why(&check(&v, &[], &["b.png"]).0, "b.png"), unknown("Bad.md"));
+    write(&v, "Bad.md", "readable now\n");
+    assert_eq!(why(&check(&v, &[], &["b.png"]).0, "b.png"), None);
+}
+
+/// The check of a snapshot of these files (SYNC-246), with the notes of `open`; `new` as given.
+fn snapshot_check(open: &crate::vault::Vault, files: &[(&str, bool)]) -> Vec<(String, guard::Why)> {
+    let notes = super::seen::OpenNotes::of(open, &crate::vault_state::VaultSettings::default());
+    let files: Vec<guard::Changed> = files.iter().map(|(f, new)| (PathBuf::from(f), "blob".to_string(), *new)).collect();
+    let source = |v: &Path, folders: &[String]| super::seen::current(v, folders, Some(&notes));
+    let found = guard::findings_from(&source, &Git::default(), &open.root, &[], &files, false);
+    found.into_iter().map(|f| (f.path, f.why)).collect()
+}
+
+// spec: SYNC-141, SYNC-246, #1823
+#[test]
+fn sync_141_a_note_that_cannot_be_opened_holds_every_picture_and_one_that_is_gone_holds_none() {
+    let v = vault("unopened");
+    damaged(&v, "Garden/Bad.md", "no names here\n");
+    let open = crate::vault::Vault::open(&v).unwrap();
+    let files = [("z_media/new.png", true), ("z_media/changed.png", false), (".hidden/pic.png", true)];
+    assert_eq!(snapshot_check(&open, &files), []);
+    // a folder stands where the note was: it cannot be read at all (also as root and on Windows)
+    std::fs::remove_file(v.join("Garden/Bad.md")).unwrap();
+    std::fs::create_dir(v.join("Garden/Bad.md")).unwrap();
+    let found = snapshot_check(&open, &files);
+    assert_eq!((why(&found, "z_media/new.png"), why(&found, "z_media/changed.png"), why(&found, ".hidden/pic.png")), (unknown("Garden/Bad.md"), unknown("Garden/Bad.md"), None));
+    std::fs::remove_dir(v.join("Garden/Bad.md")).unwrap();
+    assert_eq!(snapshot_check(&open, &files), [], "a note that is gone links nothing");
+}
+
+// spec: SYNC-141, SYNC-246, #1823
+#[test]
+fn sync_141_a_snapshot_says_of_an_unreadable_note_what_the_sync_says() {
+    let v = vault("agree");
+    damaged(&v, "Garden/Bad.md", "![[a.png]]\n");
+    write(&v, "a.png", "x");
+    write(&v, "b.png", "x");
+    let open = crate::vault::Vault::open(&v).unwrap();
+    let sync = check(&v, &[], &["a.png", "b.png"]).0;
+    assert_eq!(sync, snapshot_check(&open, &[("a.png", true), ("b.png", true)]));
+    assert_eq!(sync, [("a.png".to_string(), guard::Why::LinkedUnknown("Garden/Bad.md".into()))]);
+}

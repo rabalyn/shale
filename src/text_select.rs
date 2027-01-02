@@ -5,10 +5,13 @@
 //! - [`region`] is one thing that "Select all" and the right-click menu are about (a note, a message, an item),
 //! - the menu entries Copy and Select all ([`entries`]), also for the menus a view has already,
 //! - a right click keeps the selection, a plain click leaves none, and a text field that has the keyboard keeps its
-//!   copy and select-all keys.
+//!   copy and select-all keys,
+//! - [`text_cursor`] starts the caret of the keyboard in such a text (TXT-013, `caret`).
 //!
 //! Select all does not rely on what happens to be laid out: while it holds, a view that leaves out what is far from
 //! the visible part draws all of the region ([`all_of_region`]), and the text of every block is gathered.
+
+mod caret;
 
 use eframe::egui::{self, Color32, Event, Galley, Id, InnerResponse, Key, PointerButton, Pos2, Rect, Response, Sense, Ui};
 use egui::text_selection::{visuals::paint_text_selection, CCursorRange, LabelSelectionState};
@@ -48,6 +51,7 @@ struct State {
     /// and in the one before
     own_menu: bool,
     own_menu_before: bool,
+    caret: caret::Caret,
 }
 
 #[derive(Default)]
@@ -73,6 +77,10 @@ impl egui::Plugin for TextSelect {
         "TextSelect"
     }
 
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.state.caret.input(ctx, input);
+    }
+
     fn on_begin_pass(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let typing = ctx.text_edit_focused();
@@ -83,6 +91,9 @@ impl egui::Plugin for TextSelect {
         });
         let s = &mut self.state;
         s.drawing.clear();
+        if let Some(text) = s.caret.take_copy() {
+            ui.copy_text(text);
+        }
         s.claimed = false;
         s.own_menu_before = std::mem::take(&mut s.own_menu);
         // (a press on a menu is no press beside the selection)
@@ -94,6 +105,7 @@ impl egui::Plugin for TextSelect {
             s.frozen = false;
             s.all = None;
             s.selected = None;
+            s.caret.end();
         }
         if secondary {
             s.frozen = true;
@@ -119,6 +131,7 @@ impl egui::Plugin for TextSelect {
     fn on_end_pass(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let s = &mut self.state;
+        s.caret.pass_done(&ctx);
         let menu = egui::Popup::is_any_open(&ctx) || s.own_menu;
         if let Some(all) = &mut s.all {
             // a view that is not shown any more has nothing to copy
@@ -173,7 +186,7 @@ pub(crate) fn all_of_region(ctx: &egui::Context) -> bool {
 /// gives no text to a copy, so it would be missing without a word (TXT-005).
 pub(crate) fn keeps_all(ui: &Ui) -> bool {
     let ctx = ui.ctx();
-    if all_of_region(ctx) {
+    if all_of_region(ctx) || with(ctx, |s| s.caret.selecting(&s.drawing)) {
         return true;
     }
     let Some((layer, at)) = with(ctx, |s| s.press) else { return false };
@@ -211,6 +224,38 @@ pub(crate) fn sense(ui: &Ui, sense: Sense) -> Sense {
     }
 }
 
+/// Start the text cursor (TXT-013) in the region `region`, else in the chat message that had the keyboard last, else in
+/// the first text that is drawn; `menu` are the keys that open the menu of a link or formula in it.
+pub(crate) fn text_cursor(ctx: &egui::Context, region: Option<Id>, menu: Vec<(Key, egui::Modifiers)>) {
+    with(ctx, |s| {
+        s.selected = None;
+        s.all = None;
+        s.caret.start(region, menu);
+    });
+    ctx.plugin::<LabelSelectionState>().lock().clear_selection();
+    ctx.request_repaint();
+}
+
+/// The region `region` has the keyboard: the text cursor goes there.
+pub(crate) fn has_keyboard(ctx: &egui::Context, region: Id) {
+    with(ctx, |s| s.caret.focused(region));
+}
+
+/// Links or formulas start at these characters of the text painted last with [`paint`]: Tab reaches them, Enter clicks
+/// them and the menu key right-clicks them. `chars` is only asked for while the text cursor is there.
+pub(crate) fn spots<I: IntoIterator<Item = usize>>(ctx: &egui::Context, galley: &Galley, pos: Pos2, chars: impl FnOnce() -> I) {
+    with(ctx, |s| {
+        if s.caret.active() {
+            s.caret.spots(galley, pos, chars());
+        }
+    });
+}
+
+/// [`spots`] for links and formulas that are known by the bytes of the text they are in.
+pub(crate) fn spots_at_bytes<I: IntoIterator<Item = usize>>(ctx: &egui::Context, galley: &Galley, pos: Pos2, bytes: impl FnOnce() -> I) {
+    spots(ctx, galley, pos, || bytes().into_iter().map(|b| galley.job.text.get(..b).map_or(0, |t| t.chars().count())).collect::<Vec<_>>());
+}
+
 /// Paint `galley` at `pos` so that it can be selected. `response` is the one of the room the text has; it must sense
 /// what [`sense`] says, and its click still does what it did.
 pub(crate) fn paint(ui: &Ui, response: &Response, pos: Pos2, galley: Arc<Galley>, colour: Color32) {
@@ -224,6 +269,10 @@ pub(crate) fn paint(ui: &Ui, response: &Response, pos: Pos2, galley: Arc<Galley>
         let everything = CCursorRange::select_all(&marked);
         paint_text_selection(&mut marked, ui.visuals(), &everything, None);
         ui.painter().galley(pos, marked, colour);
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    if with(&ctx, |s| s.caret.paint(ui, &s.drawing, pos, &galley, colour)) {
         return;
     }
     // the person takes text of a view: the keyboard is not a field's any more, so that Ctrl+C copies it
@@ -249,7 +298,22 @@ pub(crate) fn label(ui: &mut Ui, label: egui::Label) -> Response {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), galley.text()));
     let colour = ui.visuals().text_color();
     paint(ui, &response, pos, galley, colour);
+    if response.clicked() {
+        let frame = ui.ctx().cumulative_frame_nr();
+        ui.ctx().data_mut(|d| d.insert_temp(plain_click(), frame));
+    }
     response
+}
+
+fn plain_click() -> egui::Id {
+    egui::Id::unique("shale-plain-text-click")
+}
+
+/// Whether a text of [`label`], one with no click of its own, was clicked in this frame (not dragged over). It takes the
+/// press from what lies under it, which asks here to act on the click all the same (EDIT-084).
+pub(crate) fn plain_clicked(ctx: &egui::Context) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<u64>(plain_click())) == Some(frame)
 }
 
 /// A clickable label (`crate::clickable::clickable`) whose text can also be selected: a click does what it did, a drag
@@ -261,15 +325,18 @@ pub(crate) fn link(ui: &mut Ui, label: egui::Label) -> Response {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), galley.text()));
     let response = crate::clickable::marked(ui, hover, response);
     let colour = ui.visuals().text_color();
-    paint(ui, &response, pos, galley, colour);
+    paint(ui, &response, pos, galley.clone(), colour);
+    spots(ui.ctx(), &galley, pos, || [0]);
     response
 }
 
 /// Draw `add` as part of the region `id`, without a menu of its own (the view has one, and puts [`entries`] in it).
 pub(crate) fn scope<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     let ctx = ui.ctx().clone();
+    let origin = ui.cursor().min;
     with(&ctx, |s| {
         s.drawing.push(id);
+        s.caret.region(id, origin);
         if let Some(all) = s.all.as_mut().filter(|a| a.region == id) {
             all.gathering.clear();
             all.last = None;
@@ -279,6 +346,7 @@ pub(crate) fn scope<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> I
     let out = ui.scope(add);
     with(&ctx, |s| {
         s.drawing.pop();
+        s.caret.region_done(id);
         if let Some(all) = s.all.as_mut().filter(|a| a.region == id) {
             all.text.clone_from(&all.gathering);
         }
@@ -297,7 +365,7 @@ pub(crate) fn scope<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> I
 pub(crate) fn region<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
     let out = scope(ui, id, add);
     if !other_menu(ui.ctx()) {
-        out.response.container_context_menu(|ui| {
+        crate::clickable::menu_key::container_context_menu(&out.response, &out.response, |ui| {
             if entries(ui, id) {
                 ui.close();
             }

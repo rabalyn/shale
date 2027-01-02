@@ -198,7 +198,7 @@ pub fn show_list(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entr
         ctx,
         |ui| {
             ui.set_width(width);
-            ui.label(RichText::new(format!("Posts of @{} that the server sends later", entry.account.handle)).size(crate::fonts::px(12.0)).color(pal.muted));
+            ui.label(RichText::new(format!("Posts of @{} that the server sends later", entry.account.handle)).color(pal.muted));
             ui.add_space(4.0);
             if st.scheduled.loading {
                 ui.horizontal(|ui| {
@@ -216,12 +216,12 @@ pub fn show_list(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entr
             }
             for (i, s) in st.scheduled.items.iter().enumerate() {
                 super::feed_ui::inset(ui, |ui| {
-                    ui.label(RichText::new(s.when()).strong().size(crate::fonts::px(13.0)).color(pal.text_strong));
+                    ui.label(RichText::new(s.when()).strong().color(pal.text_strong));
                     let mut text = short(&crate::html_markdown::plain_text(&s.text), 160);
                     if text.is_empty() {
                         text = "(no text)".into();
                     }
-                    ui.add(egui::Label::new(RichText::new(text).size(crate::fonts::px(13.0)).color(pal.text)).wrap());
+                    ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
                     let mut facts = vec![];
                     if s.media > 0 {
                         facts.push(format!("{} attachment{}", s.media, if s.media == 1 { "" } else { "s" }));
@@ -232,7 +232,7 @@ pub fn show_list(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entr
                     if !s.visibility.is_empty() {
                         facts.push(super::actions::Visibility::from_key(&s.visibility).map_or(s.visibility.clone(), |v| v.label().to_string()));
                     }
-                    ui.label(RichText::new(facts.join(" · ")).size(crate::fonts::px(11.5)).color(pal.faint));
+                    ui.label(RichText::new(facts.join(" · ")).color(pal.faint));
                     let (b, spinner) = super::feed_ui::spinner_button(ui, "Cancel post", None, true, busy[i]);
                     if let Some(at) = spinner {
                         rects.push((format!("scheduled:cancel-spinner:{i}"), at));
@@ -257,7 +257,7 @@ pub fn show_list(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entr
         },
     );
     st.rects.extend(rects);
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    if tab.keys && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         close = true;
     }
     if let Some(id) = cancel {

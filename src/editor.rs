@@ -26,6 +26,7 @@ mod find_ui;
 mod format;
 #[cfg(test)]
 mod front_ui_tests;
+mod grid_follow;
 mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
@@ -51,6 +52,9 @@ mod quote_ui_tests;
 mod requests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod stale_places_tests;
+mod table_menu;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
@@ -98,6 +102,17 @@ struct TemplateEdit {
     cursor: usize,
     /// how many bytes the note's front matter takes now, and the one that replaces it
     front: Option<(usize, String)>,
+    /// the note as it was when the places above were taken
+    seen: String,
+}
+
+/// Links to put into the text at the start of the next frame (EDIT-210).
+struct LinkEdit {
+    /// the note they are for
+    rel: std::path::PathBuf,
+    /// the char index, in the text of this frame, they go to, with that text; none: the cursor
+    at: Option<(usize, String)>,
+    links: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -569,6 +584,12 @@ fn paint_math(ui: &Ui, marks: &[MathMark], view: &View, resp: &egui::Response) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// how often the menu key made the editor search its text (DEV-130)
+    static MENU_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The formula of the preview under the point `p` of the screen (the galley is at `pos`, the column ends at `right`): where it is
 /// drawn, or for one that did not typeset, the code that shows it (EDIT-151).
 fn math_mark_hit(marks: &[MathMark], view: &View, right: f32, p: Pos2) -> Option<crate::formula_menu::Hit> {
@@ -691,6 +712,16 @@ fn after_relink(at: usize, link: &Range<usize>, new_len: usize) -> usize {
 fn front_matter_extent(text: &str) -> (String, usize) {
     let at: usize = text.split_inclusive('\n').take(markdown::front_matter_lines(text)).map(str::len).sum();
     (text[..at].to_string(), text.len() - at)
+}
+
+/// The byte of `now` that the byte `at` of `seen` is: the same one in the same text, moved with the body when only the properties above it changed
+/// (a save stamps them), none in any other text (EDIT-509).
+fn carried(seen: &str, now: &str, at: usize) -> Option<usize> {
+    if seen == now {
+        return Some(at);
+    }
+    let (old, new) = (front_matter_extent(seen).0.len(), front_matter_extent(now).0.len());
+    (at >= old && seen[old..] == now[new..]).then(|| at - old + new)
 }
 
 fn moving_first(moving: usize, other: usize) -> CCursorRange {
@@ -1166,6 +1197,11 @@ pub struct NoteEditor {
     page_pending: Option<(usize, f32)>,
     /// `gt` was typed this frame: follow the link under vim's cursor (EDIT-023)
     vim_follow: bool,
+    /// the key "follow the link under the cursor" was pressed there (EDIT-023)
+    follow_at: Option<(usize, u64)>,
+    /// The action "Picture at the cursor: wider / narrower" asked for this change of its width.
+    /// With the frame it was asked in: see `drop_old_requests`.
+    pub(crate) width_step: Option<(f32, u64)>,
     /// where vim's block cursor was drawn this frame (normal mode with the keyboard): the link preview hangs below it (EDIT-033)
     pub vim_cursor_rect: Option<Rect>,
     /// The character at the cursor as it was last drawn with the keyboard in the text, in any mode (EXT-438).
@@ -1186,13 +1222,13 @@ pub struct NoteEditor {
     thesis_bar: crate::thesis_bar::ThesisBar,
     /// A thesis-bar change to do to the text at the start of the next frame, with the selection it was asked on (EDIT-131)
     thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
-    /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
-    formula_request: Option<crate::formula_builder::Edit>,
-    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
-    /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
-    link_request: Option<(Option<usize>, String)>,
+    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame; one undo step
+    /// (EDIT-210, EDIT-214, EDIT-217)
+    link_request: Option<LinkEdit>,
     /// A template's text to put into the note at the start of the next frame; one undo step (TPL-012, TPL-080)
     template_request: Option<TemplateEdit>,
+    /// Why a request of the last frame was not done, for a message (EDIT-509)
+    refused: Option<String>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1204,6 +1240,8 @@ pub struct NoteEditor {
     keep_selection: Option<((usize, usize), u8)>,
     /// the painted task boxes of the last frame (rect, byte of the check), for the press that ticks one (EDIT-007)
     task_boxes: Vec<(Rect, usize)>,
+    /// how many bytes of the note stood behind the text box in the last frame: what is typed in the box leaves them as they are (EDIT-508)
+    box_tail: usize,
     /// the query blocks drawn as their result, and the keys of normal mode in them (QUERY-033, QUERY-036)
     query: query_ui::QueryUi,
     /// a press on a painted task box is on: the selection the text box had before it, put back each frame (EDIT-007)
@@ -1211,6 +1249,10 @@ pub struct NoteEditor {
     /// a button of a table grid was clicked: the table (by its number in the note) and the change
     /// to make at the start of the next frame (EDIT-025, EDIT-030)
     table_edit: Option<(usize, crate::table::Change)>,
+    /// the menu of a table cell that the menu key opened
+    table_menu: Option<table_menu::TableMenu>,
+    /// the size of the note's text and the width a table has, as drawn last
+    table_room: (f32, f32),
     /// editing cells and resizing in the grids of tables (EDIT-030, EDIT-031)
     grid: crate::table_grid::TableGrid,
     /// a click on a table's grid edits a cell, for tables that do not say otherwise (set from the app's settings, EDIT-030)
@@ -1301,6 +1343,8 @@ impl NoteEditor {
             page_col: None,
             page_pending: None,
             table_edit: None,
+            table_menu: None,
+            table_room: (14.0, 600.0),
             grid: Default::default(),
             table_cell_edit: true,
             focus_before_press: false,
@@ -1308,6 +1352,8 @@ impl NoteEditor {
             properties_view: crate::config::PropertiesView::Folded,
             card_lines: crate::config::DEFAULT_CARD_LINES,
             vim_follow: false,
+            follow_at: None,
+            width_step: None,
             vim_cursor_rect: None,
             caret_rect: None,
             cursor_style: crate::cursor_style::CursorStyle::default(),
@@ -1318,13 +1364,14 @@ impl NoteEditor {
             replace_request: None,
             thesis_bar: Default::default(),
             thesis_request: None,
-            formula_request: None,
             link_request: None,
             template_request: None,
+            refused: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
             task_boxes: Vec::new(),
+            box_tail: 0,
             query: Default::default(),
             box_hold: None,
             find: Default::default(),
@@ -1430,23 +1477,27 @@ impl NoteEditor {
         None
     }
 
-    /// The key "Insert menu" (KEY-090): the list opens with the keyboard in it, at the cursor or at the toolbar's button.
-    pub fn key_insert_menu(&mut self) {
-        self.bar.key_insert();
+    /// The key "Insert menu" or "Link menu" (KEY-090): the list opens with the keyboard in it, at the cursor or at the toolbar's button.
+    pub fn key_insert_menu(&mut self, link: bool) {
+        self.thesis_bar.close_keys();
+        self.bar.key_list(link);
         self.request_focus = self.grid.cell.is_none();
     }
 
+    /// Is a list of a menu key open, of the toolbar or of the thesis bar?
     pub fn insert_keys_open(&self) -> bool {
-        self.bar.keys_open()
+        self.bar.keys_open() || self.thesis_bar.keys_open()
     }
 
     pub fn close_insert_keys(&mut self) {
         self.bar.close_keys();
+        self.thesis_bar.close_keys();
     }
 
     /// Once a frame before the list is drawn: an entry never goes into a note that changed or was left meanwhile.
     pub fn keep_insert_keys(&mut self, note: u64, frame: u64) {
         self.bar.keep_keys(note, frame);
+        self.thesis_bar.keep_keys(note, frame);
     }
 
     /// One frame of the list of the key while the toolbar is hidden: it stands below the cursor.
@@ -1494,6 +1545,11 @@ impl NoteEditor {
         self.fold.copy_code = true;
     }
 
+    /// The key "follow the link under the cursor", at the char `at`: done at the next frame (EDIT-023).
+    pub fn key_follow(&mut self, at: usize, frame: u64) {
+        self.follow_at = Some((at, frame));
+    }
+
     /// The line (from 0) the cursor is in: vim's cursor in normal mode, else the text box's.
     /// The folds follow the cursor: a front matter or a block that the cursor entered is opened, but not by a key that only moved it (EDIT-081). Returns
     /// the line of the cursor while the text box has the keyboard.
@@ -1527,11 +1583,7 @@ impl NoteEditor {
     /// edited in the grid the bar works on the text of the cell, where only the formula button is on (EDIT-150).
     pub fn thesis_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote>, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
         let in_cell = self.grid.cell.is_some();
-        let (shown, sel) = match &self.grid.cell {
-            Some(c) => (c.buf.as_str(), c.selection_bytes()),
-            None => (text, self.selection_bytes(ui.ctx(), text)),
-        };
-        let info = crate::thesis_bar::Info { text: shown, sel, cell: in_cell, in_book, note: text, captions_in };
+        let info = thesis_info(&self.grid, || self.selection_bytes(ui.ctx(), text), text, in_book, captions_in);
         let bar = ui.scope(|ui| self.thesis_bar.show(ui, &info, look));
         // a press on this bar does not end the editing of the cell either
         let pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
@@ -1539,11 +1591,27 @@ impl NoteEditor {
         bar.inner
     }
 
-    /// The key of a menu of the thesis bar (KEY-015): it opens; greyed out in a cell.
-    pub fn key_thesis_menu(&mut self, menu: crate::thesis_bar::Menu) {
-        if self.grid.cell.is_none() {
-            self.thesis_bar.open(menu);
+    /// One frame of the list of a thesis key while the bar is not shown: it stands below the cursor.
+    pub fn thesis_keys_without_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote>, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
+        let at = self.caret_rect.or(self.vim_cursor_rect).map_or_else(|| ui.cursor().min, |r| r.left_bottom());
+        let info = thesis_info(&self.grid, || self.selection_bytes(ui.ctx(), text), text, in_book, captions_in);
+        self.thesis_bar.keys_at(ui, at, &info, look)
+    }
+
+    /// Is the list of a key of the thesis bar open?
+    pub fn thesis_keys_open(&self) -> bool {
+        self.thesis_bar.keys_open()
+    }
+
+    /// The key of a menu of the thesis bar (KEY-015, KEY-090): its list opens, where its entries make sense: not in a
+    /// table cell, Part only where a part can be set.
+    pub fn key_thesis_menu(&mut self, ctx: &egui::Context, menu: crate::thesis_bar::Menu, text: &str, in_book: bool) {
+        if self.grid.cell.is_some() || menu == crate::thesis_bar::Menu::Part && !crate::thesis_bar::edit::part_applies(text, self.selection_bytes(ctx, text), in_book) {
+            return;
         }
+        self.bar.close_keys();
+        self.thesis_bar.key_list(menu);
+        self.request_focus = true;
     }
 
     /// Whether a table cell is edited in the grid (the thesis bar's buttons but the formula one are off then).
@@ -1560,7 +1628,7 @@ impl NoteEditor {
     pub fn formula_place(&self, ctx: &egui::Context, text: &str) -> crate::formula_builder::Place {
         use crate::formula_builder::{Place, Target};
         match &self.grid.cell {
-            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()),
+            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()).in_note(text),
             None => Place::at(Target::Note, text, self.selection_bytes(ctx, text)),
         }
     }
@@ -1575,18 +1643,19 @@ impl NoteEditor {
         self.thesis_request = Some((op, at));
     }
 
-    /// The Insert of the formula builder (EDIT-150): in the note it is done at the next frame as one undo step; in a cell
-    /// the cell's text is replaced (the cell stays edited when it still is).
-    pub fn insert_formula(&mut self, ctx: &egui::Context, e: crate::formula_builder::Edit) {
-        use crate::formula_builder::Target;
-        match e.target.clone() {
-            Target::Note => self.formula_request = Some(e),
-            Target::Cell { table, row, col } => {
-                self.grid.set_cell_text(ctx, self.id, (table, row, col), &e.result, e.range.start + e.with.len());
-                self.table_edit = Some((table, crate::table::Change::Cell { row, col, text: e.result }));
-            }
-        }
+    /// The Insert of the formula builder in a table cell (EDIT-150), whose note the app writes: the cell that is still edited
+    /// ([`Self::edits_cell`]) shows its new text `new`, and the undo step of its editing starts at the note `before` it, as for a
+    /// change typed in it; the note `after` it is no change from outside (EDIT-512). The result says whether the note before and
+    /// after the write are undo steps of their own.
+    pub fn insert_formula_in_cell(&mut self, ctx: &egui::Context, (table, row, col): (usize, usize, usize), (new, cursor): (&str, usize), (before, after): (&str, &str)) -> (bool, bool) {
+        let Some(c) = self.grid.cell.as_mut().filter(|c| (c.row, c.col) == (row, col)) else { return (true, true) };
+        c.table = table;
+        c.written = Some(after.to_string());
+        let first = c.before.is_none();
+        c.before.get_or_insert_with(|| before.to_string());
+        self.grid.set_cell_text(ctx, self.id, (table, row, col), new, cursor);
         ctx.request_repaint();
+        (first, false)
     }
 
     /// Does the note's text (or the cell being edited) have the keyboard, or does no text field
@@ -1597,7 +1666,7 @@ impl NoteEditor {
 
     /// Does an open list of suggestions take keys now (KEY-089)?
     pub fn suggestions_take_keys(&self) -> bool {
-        self.assist.takes_keys() || self.bar.keys_open()
+        self.assist.takes_keys() || self.insert_keys_open()
     }
 
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard
@@ -1645,19 +1714,6 @@ impl NoteEditor {
         true
     }
 
-    /// The Insert of the formula builder in the note (EDIT-150): one undo step, the cursor behind the formula.
-    fn apply_formula(&mut self, ui: &Ui, text: &mut String, e: &crate::formula_builder::Edit, hist: &mut crate::undo::History) -> bool {
-        self.request_focus = true;
-        if e.range.end > text.len() || !text.is_char_boundary(e.range.start) || !text.is_char_boundary(e.range.end) {
-            return false;
-        }
-        let mut new = text.clone();
-        new.replace_range(e.range.clone(), &e.with);
-        let at = e.range.start + e.with.len();
-        self.commit(ui, text, new, at..at, hist);
-        true
-    }
-
     /// The one-click fix of the malformed label that starts at byte `at` (EDIT-199): the caption after the embed goes
     /// into the link (`![[a.svg|Caption]]{#fig:caption}`), as one undo step; the cursor stands behind the label. The label is
     /// found again in the text as it is now, so a text that changed since the peek is not fixed by a stale range. True when
@@ -1678,21 +1734,21 @@ impl NoteEditor {
         true
     }
 
-    /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
-    pub fn insert_links(&mut self, at: Option<usize>, links: String) {
-        self.link_request = Some((at, links));
+    /// Put `links` into the text of the note `rel` at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
+    pub fn insert_links(&mut self, rel: &Path, at: Option<usize>, links: String) {
+        self.link_request = Some(LinkEdit { rel: rel.to_path_buf(), at: at.map(|at| (at, self.win.text().to_string())), links });
     }
 
     /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
-    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
-    pub fn insert_template(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize) {
-        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: None });
+    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012). `seen` is the note `replace` was taken from.
+    pub fn insert_template(&mut self, (rel, seen): (&Path, &str), replace: Range<usize>, text: String, cursor: usize) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: None, seen: seen.to_string() });
     }
 
     /// [`insert_template`](Self::insert_template) that also replaces the first `front` bytes of the note (its front matter) with the new
     /// front matter, as the same undo step (TPL-080). `replace` is a range of the note as it is, and lies behind the front matter.
-    pub fn insert_template_merged(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
-        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: Some(front) });
+    pub fn insert_template_merged(&mut self, (rel, seen): (&Path, &str), replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: Some(front), seen: seen.to_string() });
     }
 
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
@@ -1706,10 +1762,20 @@ impl NoteEditor {
         self.view.as_ref().map(|v| (v.galley().clone(), v.pos()))
     }
 
-    /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214).
-    fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
+    /// Insert the links at their place (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214). A note that changed
+    /// since the drop takes them only when the place is certain (EDIT-509).
+    fn apply_links(&mut self, ui: &Ui, text: &mut String, LinkEdit { at, links, rel: _ }: &LinkEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));
+        let byte = match at {
+            None => self.selection_bytes(ui.ctx(), text).end,
+            Some((c, seen)) => match carried(seen, text, markdown::char_to_byte(seen, *c)) {
+                Some(byte) => byte,
+                None => {
+                    self.refused = Some(crate::i18n::tr("insert-changed"));
+                    return false;
+                }
+            },
+        };
         let links = markdown::fit_to_row(text, byte, links);
         let Some(new) = crate::file_drag::links::insert_at(text, byte, &links) else { return false };
         let end = byte + new.len() - text.len();
@@ -1721,11 +1787,17 @@ impl NoteEditor {
         true
     }
 
-    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` (the end of the selection as it is now when the
-    /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
+    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` and the cursor stands `cursor` bytes into it. A note that
+    /// changed since the request takes it only when nothing but the properties changed and they are not to be replaced (EDIT-509).
     fn apply_template(&mut self, ui: &Ui, text: &mut String, req: TemplateEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let TemplateEdit { replace, text: ins, cursor, front, rel: _ } = req;
+        let TemplateEdit { replace, text: ins, cursor, front, seen, rel: _ } = req;
+        let place = if front.is_some() && *text != seen { None } else { carried(&seen, text, replace.start).zip(carried(&seen, text, replace.end)) };
+        let Some((start, end)) = place else {
+            self.refused = Some(crate::i18n::tr("insert-changed"));
+            return false;
+        };
+        let replace = start..end;
         // the front matter that is replaced is at the top: the text goes behind it
         let (old_front, new_front) = front.map_or((0, String::new()), |(n, f)| (n.min(text.len()), f));
         let fits = old_front <= replace.start && replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
@@ -1774,6 +1846,12 @@ impl NoteEditor {
     /// the keyboard even when no widget has it (NAV-037).
     pub fn grid_has_keyboard(&self) -> bool {
         self.grid.cell.is_some()
+    }
+
+    /// Was the keyboard taken from the box of a cell on purpose (EDIT-512) in the frame `frame` or the one before? The guard
+    /// of NAV-037 then leaves it nowhere.
+    pub fn let_keyboard_go(&self, frame: u64) -> bool {
+        self.grid.let_go.is_some_and(|f| frame <= f + 1)
     }
 
     /// Is the `[!` file picker popup on screen?
@@ -1833,6 +1911,19 @@ impl NoteEditor {
     }
 
     /// Put vim's cursor or selection into the text box.
+    /// The cursor was put somewhere (a jump, a click on the card of the front matter): vim's cursor goes there in the same frame, so
+    /// that nothing reads the old place (EDIT-084); a selection of vim's ends. In insert mode the box's cursor is the one that counts.
+    fn vim_goes_along(&mut self, text: &str, cursor: usize) {
+        if !self.vim_enabled || self.vim.mode == crate::vim::Mode::Insert {
+            return;
+        }
+        if self.vim.visual() {
+            self.vim.reset(text, cursor);
+        } else {
+            self.vim.move_to(text, cursor);
+        }
+    }
+
     fn vim_apply_cursor(&mut self, ui: &Ui, text: &str) {
         let range = if self.vim.visual() {
             let (a, b) = self.vim.selection(text);
@@ -1889,7 +1980,7 @@ impl NoteEditor {
                 if self.vim.visual() {
                     self.vim.reset(text, tc.0);
                 } else {
-                    self.vim.set_cursor(text, tc.0);
+                    self.vim.move_to(text, tc.0);
                 }
                 self.vim_apply_cursor(ui, text);
             }
@@ -2137,6 +2228,41 @@ impl NoteEditor {
         (link, web)
     }
 
+    /// `gt` in vim normal mode, or the key "follow the link under the cursor": the click's action for the link there (EDIT-023).
+    fn keyed_follow(&mut self, (text, vault, rel): (&str, &Vault, &Path), is_image: &dyn Fn(&Range<usize>) -> bool) -> Option<EditorAction> {
+        let by_vim = std::mem::take(&mut self.vim_follow).then_some(self.vim.cursor);
+        let at = by_vim.or(self.follow_at.take().map(|f| f.0))?;
+        let (link, web) = self.link_at((text, vault, rel), markdown::char_to_byte(text, at), is_image);
+        Self::follow_action(link.as_ref(), web.as_ref(), false)
+    }
+
+    /// The menus of a formula and of a link to the Paperless server: a right click on a formula opens its menu at the pointer
+    /// (EDIT-151), the menu key the one of what the cursor is in, below the cursor (UX-003).
+    fn note_menus(&mut self, ctx: &egui::Context, view: &View, (text, vault, rel): (&str, &Vault, &Path), (resp, cursor): (&egui::Response, Option<CCursorRange>), (right_click, marks): (Option<Pos2>, &[MathMark])) {
+        use crate::clickable::menu_key;
+        if let Some((p, hit)) = right_click.and_then(|p| math_mark_hit(marks, view, resp.rect.right(), p).map(|h| (p, h))) {
+            crate::formula_menu::open(ctx, p, rel, hit);
+        }
+        // (the searches below read the text: only for a frame with the key)
+        let Some(cursor) = cursor.filter(|_| resp.has_focus() && menu_key::pressed(ctx)) else { return };
+        #[cfg(test)]
+        MENU_SEARCHES.with(|c| c.set(c.get() + 1));
+        let byte = self.byte_of_char(text, cursor.primary.index.0);
+        let Some(pos) = view.byte_rect(byte).map(|r| r.left_bottom()) else { return };
+        let (_, web) = self.link_at((text, vault, rel), byte, &|_| false);
+        if let Some(web) = web.filter(|w| crate::dms::links::recognise_in(ctx, &w.url).is_some()) {
+            if menu_key::take(ctx) {
+                crate::dms::links::open_menu_by_key(ctx, pos, rel, &web.url);
+            }
+        } else if self.raw_table_menu(ctx, pos, (text, byte, rel), &|l| vault.exists(&l.target, Some(rel))) {
+            // (a cell of a table has its own menu, with the entries of its formula)
+        } else if let Some(hit) = crate::formula_menu::hit_at_byte(text, byte, crate::math::svg::embedded) {
+            if menu_key::take(ctx) {
+                crate::formula_menu::open_by_key(ctx, pos, rel, hit);
+            }
+        }
+    }
+
     /// The caption of an embed shown inside the editor (EDIT-053), one line of muted text below
     /// `art` (the picture's rectangle), shortened to the room it has. A click on it opens the
     /// link's target. `outside` is None for a file of the vault, else whether the outside file is
@@ -2157,6 +2283,7 @@ impl NoteEditor {
         let rect = Rect::from_min_size(Pos2::new(art.min.x, art.max.y + crate::caption::GAP), galley.size());
         // click and drag, as the player's controls: the text box under it would take a plain click
         let mut resp = crate::clickable::pointer(ui.interact(rect, id, egui::Sense::click_and_drag()));
+        crate::clickable::focus_ring(ui, &resp);
         if outside.is_some() {
             resp = resp.on_hover_text(crate::media::outside::NOT_SYNCED);
         }
@@ -2170,7 +2297,7 @@ impl NoteEditor {
         if let Some(g) = copy {
             let rect = Rect::from_min_size(Pos2::new(art.min.x + room - g.size().x, art.max.y + crate::caption::GAP), g.size());
             let button = ui.interact(rect, id.with("copy-into-vault"), egui::Sense::click_and_drag());
-            let button = crate::clickable::pointer(button);
+            let button = crate::clickable::ringed(ui, button);
             button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::media::outside::COPY_LABEL));
             let button = button.on_hover_text("Copy the file into the vault, in the media folder, and link the copy. Files outside the vault are not synced.");
             if button.hovered() {
@@ -2206,7 +2333,7 @@ impl NoteEditor {
             let hint = if ctrl_to_follow { crate::i18n::tr("calendar-link-hint-ctrl") } else { crate::i18n::tr("calendar-link-hint") };
             resp.clone().on_hover_ui_at_pointer(|ui| {
                 crate::event_link::hover_ui(ui, &w.url);
-                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                ui.label(egui::RichText::new(hint).color(theme::palette().muted));
             });
             return false;
         }
@@ -2222,7 +2349,7 @@ impl NoteEditor {
                     crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), &w.label);
                 }
                 crate::link_chip::card_ui(ui, &card, &w.url);
-                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                ui.label(egui::RichText::new(hint).color(theme::palette().muted));
             });
         }
         paperless.is_some()
@@ -2474,9 +2601,11 @@ impl NoteEditor {
     pub fn show(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         self.follow_front_matter(ui.ctx(), text);
         let (painted, rel) = (crate::editor::menu::preview::begin(ui), note.rel);
-        let shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
+        self.grid_follow(ui.ctx(), rel, text, &mut *note.undo);
+        let mut shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
         self.fm_seen = Some(front_matter_extent(text));
         self.paint_menu_preview(ui, painted, (rel, text), fonts);
+        self.grid_say(ui.ctx(), &mut shown.1);
         shown
     }
 
@@ -2493,7 +2622,7 @@ impl NoteEditor {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 fix = cite::peek_ui(ui, mark, &view, true);
                 crate::editor::menu::popup::more_entries(ui);
-                ui.label(egui::RichText::new("Esc closes").small().color(theme::palette().faint));
+                ui.label(egui::RichText::new("Esc closes").color(theme::palette().faint));
             });
         });
         if fix {
@@ -2545,12 +2674,18 @@ impl NoteEditor {
         if !focused {
             return false;
         }
+        // (also with vim: `u` and these keys walk one history, and the box never gets to its own undo points, EDIT-508)
         let (redo, undo) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y), i.consume_key(Modifiers::COMMAND, Key::Z)));
         if !redo && !undo {
             return false;
         }
         self.flush_typing(ui.ctx(), text, hist);
-        let cursor = self.text_cursor(ui).map(|c| c.0);
+        // (outside insert mode the cursor goes where `u` puts it, and a half-typed one does not go on at the new place, EDIT-508)
+        let command = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert;
+        if command {
+            self.vim.drop_pending();
+        }
+        let cursor = self.text_cursor(ui).map(|c| c.0).filter(|_| !command);
         let Some(m) = (if redo { hist.redo_step(text) } else { hist.undo_step(text) }) else { return false };
         // the cursor stays where it was in the text, moved by the step; in the place the step changed it goes behind it
         self.pending_cursor = Some(match cursor {
@@ -2571,8 +2706,25 @@ impl NoteEditor {
         }
     }
 
+    /// What an action asked of the editor is done by its next frame or never: an editor that was not drawn then (another view
+    /// of its tab, another tab) must not change the note or leave it when the person comes back.
+    fn drop_old_requests(&mut self, frame: u64) {
+        self.follow_at = self.follow_at.filter(|f| frame <= f.1 + 1);
+        self.width_step = self.width_step.filter(|w| frame <= w.1 + 1);
+    }
+
+    /// The editor follows the note of this frame. When it is another one, or something else than this editor changed its body, the text box's own undo
+    /// points go: they are texts of the note before (EDIT-508).
+    fn follow_note(&mut self, ctx: &egui::Context, rel: &Path, text: &str) {
+        if self.win.is_another(rel, text) && self.sel().has_state(ctx) {
+            self.sel().drop_undo_points(ctx);
+        }
+        self.win.follow_text(rel, text);
+    }
+
     fn frame_start(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
+        self.drop_old_requests(ui.ctx().cumulative_frame_nr());
         // where the text box starts in the note is known after the edits of the keys: see `place_window` (EDIT-245)
         let note_top = ui.cursor().min.y;
         // the size of what is not text of a line: pictures' captions, tables, the line numbers
@@ -2580,7 +2732,7 @@ impl NoteEditor {
         let mut action = None;
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        self.win.follow_text(rel, text);
+        self.follow_note(ui.ctx(), rel, text);
         // the revision of the text this call got: its region is handed out from this one only
         let from = self.win.rev();
         let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
@@ -2592,6 +2744,9 @@ impl NoteEditor {
         self.do_pages(ui, text);
         changed |= self.order_events(ui, text, rel, note_top);
         changed |= self.apply_requests(ui, text, rel, undo, focused);
+        if let Some(why) = self.refused.take() {
+            action = Some(EditorAction::Say(why));
+        }
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
@@ -2665,6 +2820,7 @@ impl NoteEditor {
                 None => CCursorRange::one(CCursor::new(c)),
             };
             self.set_selection(ui.ctx(), range);
+            self.vim_goes_along(text, c);
             // the selection the keyboard comes back to is this one, not that of the note this editor showed before (TPL-091)
             self.last_selection = Some((range.primary.index.0, range.secondary.index.0));
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
@@ -2750,7 +2906,7 @@ impl NoteEditor {
             Some(block) => self.probe_window(text, block),
             None => self.place_window(ui, (rel, text), fonts, &fold, note_top, max_w.floor()),
         };
-        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars));
+        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars, text.len().saturating_sub(base.end)));
         // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
         let (window_links, links_text, links) = self.window_links(text, base, vault, rel);
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
@@ -2771,21 +2927,8 @@ impl NoteEditor {
         let (embed_keys, embed_tex): (Vec<_>, Vec<_>) =
             window_links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
-        let mut tables: Vec<Shown> = Vec::new();
-        if let Some(raw) = planning {
-            let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
-            let found = self.win.summary(text).tables.clone();
-            for (ordinal, b) in found.iter().enumerate() {
-                if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
-                    continue;
-                }
-                let src = text[self.bytes_of_lines(text, &b.lines)].to_string();
-                let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
-                let laid = crate::table::layout(ui.ctx(), &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
-                let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
-                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone(), ordinal });
-            }
-        }
+        self.table_room = (base_size, (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0));
+        let tables = planning.map_or_else(Vec::new, |raw| self.grid_tables(ui.ctx(), (text, vault, rel), (raw, &lines), &fold.view));
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
         // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
         let vim_line = (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| self.line_at(text, markdown::char_to_byte(text, self.vim.cursor)));
@@ -2806,7 +2949,7 @@ impl NoteEditor {
         };
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
-        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images && planning.is_some() == preview.is_some() {
+        let Embeds { mut images, mut outside_embeds, car_shown, car_links, as_text } = if self.inline_images && planning.is_some() == preview.is_some() {
             self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, links: &window_links, base_line: base.line, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
         } else {
             Embeds::default()
@@ -2992,9 +3135,7 @@ impl NoteEditor {
         paint_math(ui, &formula_marks, &view, resp);
         // a right click on a formula opens its menu (EDIT-151): at the press, the text box moves its cursor there and the line shows its text then
         let right_click = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary).then(|| i.pointer.interact_pos()).flatten()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
-        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks, &view, resp.rect.right(), p).map(|h| (p, h))) {
-            crate::formula_menu::open(ui.ctx(), hit.0, rel, hit.1);
-        }
+        self.note_menus(ui.ctx(), &view, (text, vault, rel), (resp, cursor_range), (right_click, &formula_marks));
         paint_line_marks(ui, &view, resp.rect.right(), preview.as_ref(), &hidden_bytes);
         // (the byte of each check is a byte of the note)
         let task_boxes: Vec<(Rect, usize)> = crate::task_box::paint_in_galley(&ui.painter().with_clip_rect(ui.clip_rect()), (view.galley(), view.index()), view.pos()).into_iter().map(|(r, at)| (r, view.to_note_byte(at))).collect();
@@ -3003,10 +3144,8 @@ impl NoteEditor {
         }
         self.task_boxes = task_boxes.clone();
         // paint the inline pictures over their (invisible) link text
-        if !images.is_empty() {
-            let draw = EmbedDraw { images: &images, image_keys: &image_keys, outside_embeds: &outside_embeds, bars: &bars, cars: &cars, car_shown: &car_shown, base_size, max_w, vault, rel };
-            self.paint_embeds(ui, &view, &draw, (&mut *text, &mut changed, &mut action));
-        }
+        let draw = EmbedDraw { images: &images, image_keys: &image_keys, outside_embeds: &outside_embeds, bars: &bars, cars: &cars, car_shown: &car_shown, as_text: &as_text, base_size, max_w, vault, rel };
+        self.paint_embeds(ui, &view, &draw, (&mut *text, &mut changed, &mut action, undo.of(rel)));
         // paint the tables over their hidden text
         self.paint_tables_and_menu(ui, (&view, text), &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
         // the result of the query blocks, over their hidden lines (QUERY-033)
@@ -3160,9 +3299,9 @@ impl NoteEditor {
                             }
                             ui.label(egui::RichText::new(tip).color(colour));
                             if let Some(n) = &note {
-                                ui.label(egui::RichText::new(n).small().color(theme::palette().text));
+                                ui.label(egui::RichText::new(n).color(theme::palette().text));
                             }
-                            ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                            ui.label(egui::RichText::new(hint).color(theme::palette().muted));
                         });
                     }
                 }
@@ -3181,14 +3320,7 @@ impl NoteEditor {
             }
         }
         self.show_pinned_peek(ui, &cite_marks, base, resp.clicked() && !modifiers.command);
-        // `gt` in vim normal mode: the click's action for the link under vim's cursor (EDIT-023)
-        if std::mem::take(&mut self.vim_follow) {
-            let byte = markdown::char_to_byte(text, self.vim.cursor);
-            let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
-            if let Some(a) = Self::follow_action(link.as_ref(), web.as_ref(), false) {
-                action = Some(a);
-            }
-        }
+        action = self.keyed_follow((text, vault, rel), &|r| images.iter().any(|(i, ..)| i == r)).or(action);
         if resp.middle_clicked() {
             if let Some(hp) = hover {
                 if let Some(byte) = view.char_under(hp).map(|c| markdown::char_to_byte(text, c)) {
@@ -3249,6 +3381,15 @@ const TABLE_BTN: f32 = 16.0;
 const TABLE_GAP: f32 = 8.0;
 
 /// Whether the lines of a table and the raw lines (EDIT-017) share a line.
+/// What the thesis bar needs to know: of the note, or of the table cell being edited in the grid.
+fn thesis_info<'a>(grid: &'a crate::table_grid::TableGrid, selection: impl FnOnce() -> Range<usize>, text: &'a str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote<'a>>) -> crate::thesis_bar::Info<'a> {
+    let (shown, sel) = match &grid.cell {
+        Some(c) => (c.buf.as_str(), c.selection_bytes()),
+        None => (text, selection()),
+    };
+    crate::thesis_bar::Info { text: shown, sel, cell: grid.cell.is_some(), in_book, note: text, captions_in }
+}
+
 fn lines_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.start < b.end && b.start < a.end
 }
@@ -3420,6 +3561,13 @@ fn take_vim_events(ui: &mut Ui, paste_pending: bool, typing_command: bool, fulls
                 }
                 false
             }
+            // Ctrl+Home and Ctrl+End go to the ends of the note; while a `:` or `/` line is typed they do nothing
+            egui::Event::Key { key: key @ (Key::Home | Key::End), pressed, modifiers, .. } if (modifiers.ctrl || modifiers.command) && !modifiers.alt && !modifiers.shift => {
+                if *pressed {
+                    keys.push(if *key == Key::Home { VimKey::NoteStart } else { VimKey::NoteEnd });
+                }
+                false
+            }
             egui::Event::Key { key, pressed, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.alt || modifiers.mac_cmd) => {
                 if *pressed {
                     let k = match key {
@@ -3430,6 +3578,8 @@ fn take_vim_events(ui: &mut Ui, paste_pending: bool, typing_command: bool, fulls
                         Key::ArrowRight => Some(VimKey::Right),
                         Key::ArrowUp => Some(VimKey::Up),
                         Key::ArrowDown => Some(VimKey::Down),
+                        Key::Home => Some(VimKey::Home),
+                        Key::End => Some(VimKey::End),
                         _ => None,
                     };
                     keys.extend(k);
@@ -3494,7 +3644,8 @@ mod tests {
         pub(super) fn settle(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path) {
             let looks = crate::media::look::Looks::of(&self.ctx);
             let mut idle = 0;
-            for _ in 0..500 {
+            let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+            while std::time::Instant::now() < end {
                 self.frame(ed, text, vault, rel, vec![]);
                 idle = if looks.busy() { 0 } else { idle + 1 };
                 if idle >= 3 {
@@ -4528,6 +4679,36 @@ mod tests {
         assert!(find(&h, "missing.png").is_none() && h.texts.iter().any(|t| t.contains("![[missing.png]]")));
     }
 
+    // spec: EDIT-052, UX-002
+    #[test]
+    fn edit_052_the_width_of_the_picture_at_the_cursor_is_changed_without_the_mouse() {
+        let (v, d) = vault_for_tests("resize-keys");
+        image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
+        let mut v = v;
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("intro\n![[pic.png]]\nafter");
+        let mut ed = NoteEditor::new(egui::Id::unique("resize-keys"));
+        ed.inline_images = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.settle(&mut ed, &mut text, &v, rel);
+        ed.set_selection(&h.ctx, CCursorRange::one(CCursor::new(7)));
+        // asked long ago, while the editor was not drawn: dropped, though the cursor is in the link
+        ed.width_step = Some((50.0, 0));
+        assert!(h.ctx.cumulative_frame_nr() > 2);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(text, "intro\n![[pic.png]]\nafter", "an old request");
+        ed.width_step = Some((50.0, h.ctx.cumulative_frame_nr()));
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(text, "intro\n![[pic.png|250]]\nafter");
+        h.settle(&mut ed, &mut text, &v, rel);
+        ed.set_selection(&h.ctx, CCursorRange::one(CCursor::new(0)));
+        ed.width_step = Some((-50.0, h.ctx.cumulative_frame_nr()));
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(text, "intro\n![[pic.png|250]]\nafter", "no picture on this line");
+        assert_eq!(ed.width_step, None);
+    }
+
     // spec: EDIT-052
     #[test]
     fn dragging_a_corner_sets_the_width_in_the_link_and_the_buttons_do_their_work() {
@@ -4645,11 +4826,11 @@ mod tests {
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         let at = text.find("x |").unwrap() + 1;
-        ed.insert_links(Some(at), "[[Plan|words]]".into());
+        ed.insert_links(rel, Some(at), "[[Plan|words]]".into());
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(text.contains("[[Plan\\|words]]"), "{text:?}");
         let end = text.chars().count();
-        ed.insert_links(Some(end), "[[Plan|words]]".into());
+        ed.insert_links(rel, Some(end), "[[Plan|words]]".into());
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(text.ends_with("[[Plan|words]]"), "outside a table the bar stays as it is: {text:?}");
     }
@@ -5089,7 +5270,8 @@ mod tests {
             let mut ed = NoteEditor::new(egui::Id::unique(("inline-art", what)));
             ed.inline_images = true;
             let mut tall = 0.0;
-            for _ in 0..200 {
+            let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+            while std::time::Instant::now() < end {
                 h.frame(&mut ed, &mut text, &v, rel, vec![]);
                 tall = ed.last_layout().as_ref().unwrap().0.size().y;
                 if tall > 120.0 {
@@ -6207,6 +6389,46 @@ mod tests {
         }
     }
 
+    // spec: EDIT-031
+    #[test]
+    fn edit_031_the_menu_key_on_a_cell_changes_its_column_in_the_box_and_in_the_raw_table() {
+        let original = note_with(TABLE);
+        let mut g = Grid::new("cell-menu", &original, false);
+        let three = g.centre_of("3");
+        g.click(three);
+        let menu_and_enter = |g: &mut Grid| {
+            crate::clickable::menu_key::frame(&g.ctx, true);
+            g.frames(3);
+            g.key(Key::Enter, Modifiers::NONE);
+            g.frames(3);
+        };
+        // the box of the cell: the first entry, Column wider, has the keyboard
+        menu_and_enter(&mut g);
+        let first = g.meta().sizes.cols.clone();
+        assert_eq!(first.len(), 2, "{}", g.text);
+        assert_eq!(g.editing(), Some((2, 0)), "the cell is still edited");
+        assert!(g.ctx.memory(|m| m.has_focus(crate::table_grid::TableGrid::cell_id(g.ed.id))), "and has the keyboard again");
+        menu_and_enter(&mut g);
+        assert_eq!(g.meta().sizes.cols, vec![first[0] + 20.0, first[1]]);
+        // Escape closes the menu and changes nothing
+        let before = g.text.clone();
+        crate::clickable::menu_key::frame(&g.ctx, true);
+        g.frames(3);
+        g.key(Key::Escape, Modifiers::NONE);
+        g.frames(3);
+        assert_eq!((g.text.as_str(), g.editing()), (before.as_str(), Some((2, 0))));
+        // the raw table with the cursor on a cell of the second column
+        g.key(Key::Escape, Modifiers::NONE);
+        g.frames(2);
+        let at = g.text[..g.text.find("4 |").unwrap()].chars().count();
+        g.ed.set_selection(&g.ctx, egui::text::CCursorRange::one(egui::text::CCursor::new(at)));
+        g.ctx.memory_mut(|m| m.request_focus(g.ed.id));
+        g.frames(3);
+        menu_and_enter(&mut g);
+        assert!(g.meta().sizes.cols[1] > first[1] + 10.0, "{}", g.text);
+        assert_eq!(g.editing(), None);
+    }
+
     // spec: EDIT-030
     #[test]
     fn a_click_on_a_cell_edits_it_in_the_grid_and_the_keys_move_between_cells() {
@@ -7078,7 +7300,7 @@ mod tests {
         // a plain text is pasted whatever the lock is doing
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste("xy".into())]);
         assert_eq!(text, "abxy cd");
-        assert_eq!(lock.waits(), 0, "the window's thread did not wait for the lock");
+        assert_eq!(lock.waits_here(), 0, "the window's thread did not wait for the lock");
         drop(held);
         // let go: the same paste saves the picture once and links it
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::PasteImage(Arc::new(img))]);

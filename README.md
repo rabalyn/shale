@@ -52,7 +52,8 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **Suggestions while you type**: type `[[` to get matching note names. Enter or a click picks one, and the
   last entry creates a new note.
 - **Drawings**: hand-drawn style sketches stored as standard `.excalidraw` JSON files.
-  Put `![[Sketch.excalidraw]]` in a note to show the drawing there.
+  Put `![[Sketch.excalidraw]]` in a note to show the drawing there. With the draw.io add-on, a panel offers
+  AV and IT devices with their ports, and cables attach to the ports.
 - **Created, modified and priority**: a note Shale saves gets `created:` and `modified:` (full ISO 8601 times) in its
   front matter, `modified:` moving only when the text changes; `priority:` takes `highest` to `lowest`.
 - **To-do list for the whole vault**: every `- [ ] task` from every note in one list.
@@ -148,8 +149,8 @@ and `shale-userguide-<version>.pdf`, the same guide as one book to print or read
 | System | Tested | Notes |
 |---|---|---|
 | Linux (Wayland and X11), x86_64 | before every change lands, for every check tag (Forgejo) and for every release | release download: `shale-<version>-linux-x86_64.tar.gz` |
-| macOS (Apple silicon, arm64) | built, linted and tested on GitHub (`macos-latest`) for every release; clippy before every change lands | release download: `shale-<version>-macos-arm64.dmg`, not notarised (see Download) |
-| Windows 10 and 11 (x86_64) | built, linted and tested on GitHub (`windows-latest`) for every release; clippy before every change lands | release download: `shale-<version>-windows-x86_64.zip`, not signed (see Download) |
+| macOS (Apple silicon, arm64) | built and tested on GitHub (`macos-latest`); for now a failure blocks no release | no download for now (see Download); build it from source |
+| Windows 10 and 11 (x86_64) | built and tested on GitHub (`windows-latest`); for now a failure blocks no release | no download for now (see Download); build it from source |
 
 What differs from Linux:
 
@@ -187,9 +188,14 @@ What differs from Linux:
 ## Download
 
 Released versions are on the [Releases page](https://github.com/rabalyn/shale/releases), each
-with its notes from [CHANGELOG.md](CHANGELOG.md): download `shale-<version>-linux-x86_64.tar.gz`
-(Linux), `shale-<version>-macos-arm64.dmg` (macOS, Apple silicon) or `shale-<version>-windows-x86_64.zip` (Windows),
-unpack it and run `./shale/shale` (`shale\shale.exe` on Windows); on macOS open the dmg and drag `Shale` onto the `Applications` link. (The user guide is built into the program, is in the Linux and Windows archives as `shale/docs/userguide/`, and
+with its notes from [CHANGELOG.md](CHANGELOG.md).
+
+**For now only Linux x86_64 is released** ([ADR-0095](docs/decisions/0095-release-linux-x86-64-only.md)): new releases
+have no downloads for macOS and Windows. Releases up to 0.8.2 have them. Shale installed on macOS or Windows says that a
+new version is available and that the release has no file for it.
+
+Download `shale-<version>-linux-x86_64.tar.gz`,
+unpack it and run `./shale/shale`. (The user guide is built into the program, is in the archive as `shale/docs/userguide/`, and
 alone as `shale-userguide-<version>.zip` and as a PDF, `shale-userguide-<version>.pdf`.) On Linux, `shale/install.sh` installs the program, the app menu entry and the icons (on Wayland the
 taskbar needs the entry to show the icon), on any distribution:
 
@@ -207,7 +213,7 @@ and names libraries your system lacks (with the package names for Arch, Debian a
 no AppImage and no Flatpak: an AppImage needs FUSE 2 and brings no menu entry, and a Flatpak sandbox
 would block your vault folders and the programs Shale starts (git, gpg, ffmpeg, curl, pandoc).
 
-The macOS and Windows downloads are not notarised or signed with a developer certificate, so the system warns before the first start:
+The macOS and Windows downloads of releases up to 0.8.2 are not notarised or signed with a developer certificate, so the system warns before the first start:
 
 - **macOS** (Gatekeeper): `Shale.app` is signed ad hoc only, so macOS says it is from an unidentified developer. Right-click
   `Shale` in Applications and choose Open (once), or choose Open Anyway in System Settings, Privacy & Security after the first
@@ -216,13 +222,14 @@ The macOS and Windows downloads are not notarised or signed with a developer cer
 - **Windows** (SmartScreen) shows "Windows protected your PC": choose More info, then Run anyway.
 
 Releases are built by GitHub Actions
-(`.github/workflows/build.yml`); between releases GitHub only tests macOS and Windows for each
+(`.github/workflows/build.yml`); between releases GitHub only tests Linux, macOS and Windows for each
 check tag (`.github/workflows/main-check.yml`). To try an unreleased
 version, build it from source (below).
 
 Each download has a `.sha256` file next to it; to check the download, put both files in one folder and run
 `sha256sum -c shale-<version>-linux-x86_64.tar.gz.sha256` (the same for `shale-userguide-<version>.zip`, `shale-userguide-<version>.pdf` and the two `shale-web-clipper-<version>-*.zip` packages of the browser extension).
-On macOS use `shasum -a 256 -c shale-<version>-macos-arm64.dmg.sha256`; on Windows run
+For the macOS and Windows downloads of releases up to 0.8.2: on macOS use
+`shasum -a 256 -c shale-<version>-macos-arm64.dmg.sha256`; on Windows run
 `certutil -hashfile shale-<version>-windows-x86_64.zip SHA256` (or PowerShell `Get-FileHash`) and compare the hash with the
 one in the `.sha256` file.
 This catches a damaged download, not a compromised release page.
@@ -236,8 +243,8 @@ gh attestation verify shale-<version>-linux-x86_64.tar.gz --repo rabalyn/shale \
 ```
 
 Add `--bundle shale-<version>-linux-x86_64.tar.gz.sigstore.json` to use the attestation file from
-the release page instead of asking GitHub for it (one file attests the downloads of all three systems; use the same
-command with the macOS or Windows file name). This shows where and from what the file was
+the release page instead of asking GitHub for it (one file attests every download of a release; use the same
+command with another file name). This shows where and from what the file was
 built; it does not show that a person checked the build.
 
 ### Making a release
@@ -253,7 +260,7 @@ no entries at all) both stop with "the changelog needs an update first".
 1. **Check tag**, when the work is done for now: `scripts/make-tag.sh minor` (or `patch`,
    `major`) makes `v0.4.0-rc.1`, and `scripts/make-tag.sh` the next `rc`. It merges the files in
    `docs/changelog-pending/` into `## [Unreleased]`. When the development server's CI passes,
-   `main` is pushed to GitHub, which then tests macOS and Windows on it (`main-check.yml`, BUILD-039); the tag stays there.
+   `main` is pushed to GitHub, which then tests Linux, macOS and Windows on it (`main-check.yml`, BUILD-039); the tag stays there.
 2. **Release**: `scripts/make-release.sh` releases the version the check tags led to (`0.4.0`).
    It also turns `## [Unreleased]` in `CHANGELOG.md` and the files in `docs/changelog-pending/`
    into the section `## [0.4.0] - date`. When the development server's CI passes, `main` and the
@@ -267,8 +274,8 @@ no entries at all) both stop with "the changelog needs an update first".
 
 Day-to-day development is on a self-hosted Forgejo, whose CI (`.forgejo/workflows/ci.yml`)
 formats, lints, builds, tests and packages every tag and audits the dependencies daily
-(`security.yml`); GitHub gets `main` with each green tag and tests macOS and Windows on it (`.github/workflows/main-check.yml`, which also keeps the Rust cache warm) and scans it with CodeQL (`.github/workflows/codeql.yml`, without tests and vendored code), and builds only the releases, on Linux,
-macOS and Windows (it tests macOS and Windows; the Linux checks ran on Forgejo) (`.github/workflows/build.yml` runs for release tags and by hand, never for a
+(`security.yml`); GitHub gets `main` with each green tag and tests Linux, macOS and Windows on it (`.github/workflows/main-check.yml`, which also keeps the Rust cache warm) and scans it with CodeQL (`.github/workflows/codeql.yml`, without tests and vendored code), and builds only the releases: it builds
+and tests Linux, macOS and Windows again, and for now releases Linux x86_64 alone, without waiting for the others (`.github/workflows/build.yml` runs for release tags and by hand, never for a
 push or a check tag).
 
 ## Development and issues
@@ -354,6 +361,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+Shift+T | Reopen the last closed tab of the focused pane, at its place and with its view (up to 20 closed tabs are kept in memory, none after a restart; nothing to reopen: nothing happens) |
 | Ctrl+E | Switch between editing and reading view |
 | Ctrl+Shift+N | The capture menu: one key inserts a drop-in template or captures |
+| Ctrl+Shift+H | Notifications: open the list of the bell with the keyboard in it, or close it |
 | Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: the next unread one (cycles) / dismiss all / do not disturb on or off |
 | Ctrl+Shift+F | Search notes, mail and posts |
 | Ctrl+0, Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4, Ctrl+5, Ctrl+6, Ctrl+7, Ctrl+8, Ctrl+9 | The keyboard into the left sidebar (Ctrl+0, the file list) or into the Nth pane in screen order (a number without a pane does nothing); F6 / Shift+F6 cycle through the panes. In vim normal mode (and in every main view) Space w h / Space w l move it one place left / right through the panes and the sidebar, Space w j / Space w k focus the next / previous pane. The two actions "Keyboard one place to the left / right" are still definable and have no default key (Ctrl+H is Find and replace in the editor, Ctrl+L is free) |
@@ -370,14 +378,17 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+S | Save now (notes also save automatically) |
 | Ctrl+W | Close tab |
 | Drag a tab | Reorder tabs; a marker shows where it lands |
-| Right-click a tab | Pin tab / Unpin tab (pinned tabs sit at the left with a pin and keep their place between starts); Open in split right |
+| Right-click a tab | Pin tab / Unpin tab (pinned tabs sit at the left with a pin and keep their place between starts); Open in split right (by keyboard: the menu key, or the actions Pin or unpin tab and Move tab left / right) |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+Shift+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Image carousel, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
 | Alt+Shift+I | Insert menu (note view): the list of the toolbar's **Insert** button with the keyboard in it, also while the toolbar is hidden. Arrows or Ctrl+J / Ctrl+K move, Enter inserts, → opens the callouts and templates, ← goes back, typing narrows, Esc closes and leaves the note as it was |
+| Alt+Shift+K (no default key on macOS) | Link menu (note view, `note.link_menu`): the list of the toolbar's **Link** button with the keyboard in it, used like the Insert list |
+| Alt+Shift+T, Alt+Shift+P, Alt+Shift+C (no default keys on macOS) | The **Insert**, **Part** and **Captions** menus of the thesis bar (`note.thesis_insert`, `note.thesis_part`, `note.thesis_captions`) as a list with the keyboard in it, used like the Insert list; while the bar is not shown the list opens at the cursor. Part opens only where a part can be set, none of them in a table cell |
+| Alt+Shift+B, Alt+Shift+R, Alt+Shift+N, Alt+Shift+E (no default keys on macOS) | The other buttons of the thesis bar while it is shown: Insert citation (`note.cite`), Insert reference (`note.reference`), Label (`note.label`) and Formula… (`note.formula`, opens the formula builder) |
+| (no key) | Show or hide the thesis bar for this tab: `note.thesis_bar`, a definable action of the scope Note view with no default key |
 | Alt+Shift+L | Switch link and download for this pick (`note.link_download`, definable in Settings → Keybindings): in the list of Paperless documents and in the `[!` file picker of a note, a pick does the other one of the two |
 | Alt+Shift+S | Next size of the picture that is downloaded (`note.link_size`, definable in Settings → Keybindings): for this pick in the list of a link source |
 | Alt+Shift+G | Keep or remove the location of the picture that is downloaded (`note.link_location`, definable in Settings → Keybindings): for this pick in the list of a link source |
-| (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line. A keyboard sends the curly brackets for them, so Ctrl+Shift+{ and Ctrl+Shift+} are the same keys; where the brackets need AltGr (German, French, Spanish, Italian, Nordic layouts) the defaults are Ctrl+F8 and Ctrl+F11. In vim normal mode: `z c` folds, `z o` unfolds |
 | Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all blocks of the note (also in the reading view); a sequence of two chords, as in VS Code. In vim normal mode: `z Shift+M` folds all, `z Shift+R` unfolds all |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
@@ -389,7 +400,7 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Page Down / Page Up | The editor: the cursor goes one page (the visible height less a line) down / up in the same column and the view scrolls with it; Shift extends the selection. A folded section is passed over and stays folded. In vim normal mode also Ctrl+F / Ctrl+B (whole page) and Ctrl+D / Ctrl+U (half a page), definable keymap actions that on Ctrl+B and Ctrl+F take the place of the sidebar and find keys there |
 | Ctrl+B or Alt+, / Alt+. | Show or hide the left sidebar (macOS: Cmd+B only) / the right sidebar |
-| Hold Alt | A small badge with its key appears at the corner of each of these buttons that has an Alt key (it follows a key you changed). On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
+| Hold Alt | A small badge with its key appears at the corner of each button that has an Alt key, in every view: these, the buttons of the open mail, and Back and Forward above a note (`←`, `→`). It follows a key you changed. On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
 | Ctrl+Tab (macOS: Cmd+Opt+6) | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back. In vim normal mode Ctrl+6 does the same (vim's Ctrl+^); it is the key of pane 6 everywhere else |
 | Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+Tab does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
 | Space … | A started key sequence (e.g. `Space f`) shows in the status bar and is dropped after 1.5 s without a key |
@@ -398,8 +409,11 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Space Space | Check or uncheck the task: in the editor (vim normal mode) the task on the cursor's line; in the reading view and the task list the task row under the pointer; a line without a task changes nothing and says so. Not in insert mode or a text field. Definable (Settings → Keybindings, Main views) |
 | Space b | In every main view (as Space f f): show the boards, the Kanban view of Boards (a main-area tab with a strip of every note that has `type: board`). Definable (Settings → Keybindings, Main views) |
 | Shift+L / Shift+H (also Alt+Shift+→ / Alt+Shift+←) | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Boards: `board.card_next_lane`, `board.card_prev_lane`) |
+| ↑ / ↓, Home / End, PageUp / PageDown | In the shared lists (the tab or the panel of an add-on such as KitchenOwl has the keyboard): move (`j` / `k` too with Vim-style editing), first / last, a page. ← / → fold and unfold, Ctrl+↑ / Ctrl+↓ previous / next section, Enter open, / filter, Tab / Shift+Tab next / previous pane, Esc back, F5 refresh, o the web page, Shift+A the account, l choose a list, Space tick off or put back, E the amount, A add, Ctrl+Z take back, W waiting changes. Definable (Settings → Keybindings, Shared lists: `shared_lists.*`). *Show the shared lists* (`global.shared_lists`) has no default key |
 | ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+P) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
-| Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc closes). Definable, e.g. as Space P |
+| Alt+Enter | Follow the link under the cursor, as a click on it does, while the text of an editable note has the keyboard (the scope Editor). Definable (**Follow the link under the cursor**) |
+| Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Shift+arrows resize the preview, Alt+arrows move it, Esc closes). Definable, e.g. as Space P |
+| Ctrl++ / Ctrl+= / Ctrl+Shift++, Ctrl+− | Interface size: the whole window larger or smaller (also Ctrl and the mouse wheel; kept after a restart). Definable (Everywhere) |
 | Ctrl+, | Settings |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
@@ -439,7 +453,7 @@ view. Letters work only while no text field has the keyboard. Every key can be c
 | m | Move to a folder |
 | c | Write a new mail |
 | r, Shift+R, Shift+F | Reply, reply all, forward |
-| Alt+I, Alt+C, Alt+R, Alt+A, Alt+F, Alt+U, Alt+G, Alt+M, Alt+D | The buttons of the open mail: Import to vault, Close, Reply, Reply all, Forward, Mark read / unread, Flag, Move…, Delete (the letter is underlined on the button while Alt is held; not on macOS, where Option+letter types characters: bind them in Settings → Keybindings) |
+| Alt+I, Alt+C, Alt+R, Alt+A, Alt+F, Alt+U, Alt+G, Alt+M, Alt+D | The buttons of the open mail: Import to vault, Close, Reply, Reply all, Forward, Mark read / unread, Flag, Move…, Delete (each button shows its key on a small badge while Alt is held; not on macOS, where Option+letter types characters: bind them in Settings → Keybindings) |
 | Ctrl+R | Sync, or cancel the sync |
 | a | Account settings |
 | Shift+L | Load the open message (or the list of a folder that is not synced) from the server |
@@ -448,7 +462,7 @@ view. Letters work only while no text field has the keyboard. Every key can be c
 | z | Take back a mail waiting in the outbox |
 | e | Edit: open the draft, or take a mail of the outbox that was not sent back into the editor |
 | Shift+S | Retry a mail of the outbox that was not sent (or send it again when it may have been sent) |
-| Menu, Shift+F10 | Open the menu of the message or draft under the cursor (↓ / ↑ or j / k, Enter, Esc) |
+| Menu, Shift+F10 | Open the menu of the focused or selected row (↓ / ↑, in mail also j / k; Enter, Esc) |
 | Shift+U | Show or hide the sent mails that are only on this computer (j / k, Enter = Upload again, d = Dismiss, Esc) |
 | Esc | Step back: close the message, clear the search, clear the marks, dismiss a message |
 
@@ -521,3 +535,6 @@ other are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 Shale is free software under the GNU General Public License, version 3 or (at your option) any later
 version (see `LICENSE`). Copyright (C) 2026 The Shale contributors. Releases up to
 v0.6.7 were published under the MIT licence.
+
+The device shapes for Extron products are an independent work, not made or endorsed by Extron; product names are trademarks of their
+owners ([NOTICE](crates/shale-addon-drawio/shapes/extron/NOTICE)).

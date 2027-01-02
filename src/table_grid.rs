@@ -23,6 +23,8 @@ pub struct CellEdit {
     pub buf: String,
     /// the note before the first change of this editing (the undo step starts there)
     pub before: Option<String>,
+    /// the note as the app wrote it for this cell since the editor drew it (EDIT-512)
+    pub written: Option<String>,
     /// the cell's box had the keyboard (losing it afterwards ends the editing)
     had_focus: bool,
     /// the selection in the box (chars: primary, secondary) when it last had the keyboard: a press on the
@@ -97,6 +99,27 @@ pub struct TableGrid {
     pub hold: bool,
     /// the table as it was drawn while a block of cells is selected (what the toolbar formats)
     snapshot: Option<Table>,
+    /// the menu key was pressed on the cell being edited
+    pub ask: Option<MenuAsk>,
+    /// the menu of a cell is open and has the keyboard
+    pub menu_open: bool,
+    /// what the person has to be told about a change that ended the editing or was not done (EDIT-512)
+    pub said: Option<String>,
+    /// the new path of the note the editor drew, when it was renamed or moved since (EDIT-512)
+    pub moved: Option<std::path::PathBuf>,
+    /// the frame (`Context::cumulative_frame_nr`) in which the keyboard was taken from the box of a cell on purpose (EDIT-512)
+    pub let_go: Option<u64>,
+}
+
+/// What [`TableGrid::follow`] dropped.
+#[derive(Default)]
+pub struct Dropped {
+    /// the cell being edited: its editing is over
+    pub cell: bool,
+    /// the text typed into a cell that was not written yet
+    pub typed: Option<String>,
+    /// a resize or another change of a table
+    pub other: bool,
 }
 
 impl CellEdit {
@@ -154,10 +177,108 @@ fn equalised(start: &Sizes, border: Border) -> Sizes {
     s
 }
 
+/// How far one step of the menu of a cell moves a column and a row (points).
+const COL_STEP: f32 = 20.0;
+const ROW_STEP: f32 = 10.0;
+
+/// What the menu of a cell does to the sizes (EDIT-031).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeStep {
+    Wider,
+    Narrower,
+    Taller,
+    Lower,
+    /// every column the same share of the width and every row of the height
+    Equal,
+}
+
+/// The sizes after `step` on the cell (`row`, `col`).
+pub fn stepped(start: &Sizes, (row, col): (usize, usize), step: SizeStep) -> Sizes {
+    if col >= start.cols.len() || row >= start.rows.len() {
+        return start.clone();
+    }
+    let by = |border, x, y| dragged(start, border, Vec2::new(x, y));
+    match step {
+        SizeStep::Wider => by(Border::Col(col), COL_STEP, 0.0),
+        SizeStep::Narrower => by(Border::Col(col), -COL_STEP, 0.0),
+        SizeStep::Taller => by(Border::Row(row), 0.0, ROW_STEP),
+        SizeStep::Lower => by(Border::Row(row), 0.0, -ROW_STEP),
+        SizeStep::Equal => equalised(start, Border::Corner),
+    }
+}
+
+/// The menu key was pressed on a cell: what its menu needs (the editor opens it).
+pub struct MenuAsk {
+    pub table: usize,
+    pub cell: (usize, usize),
+    /// the sizes the table is drawn with
+    pub sizes: Sizes,
+    pub cells: Option<bool>,
+    pub pos: Pos2,
+    /// the text of the box being edited and the byte of its cursor
+    pub buf: Option<(String, usize)>,
+}
+
 impl TableGrid {
     /// The sizes a table has while one of its borders is dragged (else those it stores).
     pub fn sizes<'a>(&'a self, table: usize, stored: &'a Sizes) -> &'a Sizes {
         self.drag.as_ref().filter(|d| d.table == table).map_or(stored, |d| &d.now)
+    }
+
+    /// Whether the grid holds anything that names a table by its number.
+    pub fn holds(&self) -> bool {
+        self.cell.is_some() || self.drag.is_some() || !self.pending.is_empty() || self.ended.is_some()
+    }
+
+    /// The note changed under the editing: no undo step of it starts before that change any more. True when one did.
+    pub fn forget_before(&mut self) -> bool {
+        let of_cell = self.cell.as_mut().and_then(|c| c.before.take());
+        let of_ended = self.ended.as_mut().and_then(|e| e.0.take());
+        of_cell.is_some() || of_ended.is_some()
+    }
+
+    /// The tables have other numbers: `to` gives the new one, or `None` when a table is not surely the same, and what was held
+    /// for it is dropped.
+    pub fn follow(&mut self, to: &dyn Fn(usize) -> Option<usize>) -> Dropped {
+        let mut dropped = Dropped::default();
+        let edited = self.cell.as_ref().map(|c| (c.row, c.col));
+        self.pending.retain_mut(|(table, change, _)| match to(*table) {
+            Some(n) => {
+                *table = n;
+                true
+            }
+            None => {
+                match change {
+                    Change::Cell { row, col, text } if !text.is_empty() && edited.is_none_or(|e| e == (*row, *col)) => dropped.typed = Some(text.clone()),
+                    Change::Cell { .. } => {}
+                    _ => dropped.other = true,
+                }
+                false
+            }
+        });
+        if let Some(mut d) = self.drag.take() {
+            match to(d.table) {
+                Some(n) => {
+                    d.table = n;
+                    self.drag = Some(d);
+                }
+                None => dropped.other = true,
+            }
+        }
+        if let Some(mut c) = self.cell.take() {
+            match to(c.table) {
+                Some(n) => {
+                    c.table = n;
+                    self.cell = Some(c);
+                }
+                None => dropped.cell = true,
+            }
+        }
+        // (an editing that ended with Esc would give the text box the keyboard: not when something of it was dropped)
+        if let Some(ended) = self.ended.as_mut().filter(|_| dropped.typed.is_some()) {
+            ended.1 = false;
+        }
+        dropped
     }
 
     /// Whether a cell of this table is being edited (the editor then keeps it a grid).
@@ -260,7 +381,7 @@ impl TableGrid {
         let mut state = egui::text_edit::TextEditState::default();
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
         state.store(ui.ctx(), id);
-        self.cell = Some(CellEdit { table: s.ordinal, row, col, buf, before, had_focus: false, held: false, sel: (at, at), first_line: true, last_line: true, block: None, view: None });
+        self.cell = Some(CellEdit { table: s.ordinal, row, col, buf, before, written: None, had_focus: false, held: false, sel: (at, at), first_line: true, last_line: true, block: None, view: None });
         ui.ctx().memory_mut(|m| m.request_focus(id));
         ui.ctx().request_repaint();
     }
@@ -287,11 +408,27 @@ impl TableGrid {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
             }
         }
+        // the menu of a cell has the keyboard; the editing goes on under it
+        self.hold |= self.menu_open;
         if self.editing(s.ordinal) {
             self.seen = true;
+            self.ask_menu(ui, s);
             self.cell_box(ui, s);
         }
         self.borders(ui, s, grid);
+    }
+
+    /// The menu key in the box that has the keyboard.
+    fn ask_menu(&mut self, ui: &Ui, s: &Shown) {
+        let id = Self::cell_id(s.id);
+        let Some(c) = self.cell.as_ref().filter(|c| c.row < s.laid.heights.len() && c.col < s.laid.widths.len()) else { return };
+        if !ui.ctx().memory(|m| m.has_focus(id)) || !crate::clickable::menu_key::take(ui.ctx()) {
+            return;
+        }
+        let at = markdown::char_to_byte(&c.buf, c.sel.0);
+        let sizes = Sizes { cols: s.laid.widths.clone(), rows: s.laid.heights.clone() };
+        let pos = s.laid.cell_rect(s.origin, c.row, c.col).left_bottom();
+        self.ask = Some(MenuAsk { table: s.ordinal, cell: (c.row, c.col), sizes, cells: s.meta.cells, pos, buf: Some((c.buf.clone(), at)) });
     }
 
     /// The box over the cell being edited, and its keys (EDIT-030). The text wraps in the
@@ -435,6 +572,10 @@ impl TableGrid {
     /// The editing keeps the keyboard: a box that had it and lost it to a click elsewhere ends the editing,
     /// the toolbar taking it does not.
     fn keep_focus(&mut self, ui: &Ui, id: egui::Id, has_focus: bool) {
+        // (the menu of the cell has it, and gives it back)
+        if self.menu_open {
+            return;
+        }
         let hold = self.hold;
         let Some(c) = self.cell.as_mut() else { return };
         if has_focus {
@@ -584,6 +725,20 @@ impl TableGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: EDIT-031
+    #[test]
+    fn edit_031_the_menu_of_a_cell_changes_its_column_and_row_and_evens_them_out() {
+        let s = sizes(&[100.0, 50.0], &[30.0, 40.0]);
+        assert_eq!(stepped(&s, (1, 0), SizeStep::Wider), sizes(&[120.0, 50.0], &[30.0, 40.0]));
+        assert_eq!(stepped(&s, (0, 1), SizeStep::Narrower), sizes(&[100.0, 30.0], &[30.0, 40.0]));
+        assert_eq!(stepped(&s, (1, 1), SizeStep::Narrower).cols[1], 30.0);
+        assert_eq!(stepped(&stepped(&s, (0, 1), SizeStep::Narrower), (0, 1), SizeStep::Narrower).cols[1], MIN_COL);
+        assert_eq!(stepped(&s, (1, 0), SizeStep::Taller), sizes(&[100.0, 50.0], &[30.0, 50.0]));
+        assert_eq!(stepped(&s, (0, 0), SizeStep::Lower), sizes(&[100.0, 50.0], &[20.0, 40.0]));
+        assert_eq!(stepped(&s, (0, 0), SizeStep::Equal), sizes(&[75.0, 75.0], &[35.0, 35.0]));
+        assert_eq!(stepped(&s, (2, 0), SizeStep::Wider), s, "a cell that is not there");
+    }
 
     fn sizes(cols: &[f32], rows: &[f32]) -> Sizes {
         Sizes { cols: cols.to_vec(), rows: rows.to_vec() }

@@ -121,7 +121,7 @@ pub fn strip(ui: &mut Ui, st: &ChatState, chat: &BoxRef, rects: &mut Vec<(String
         rects.push(("edit-cancel".into(), c.rect));
         cancel = c.clicked();
     });
-    let note = ui.label(RichText::new(EARLIER_VERSIONS).size(12.0).color(pal.faint));
+    let note = ui.label(RichText::new(EARLIER_VERSIONS).color(pal.faint));
     rects.push(("edit-earlier".into(), note.rect));
     cancel
 }
@@ -194,7 +194,7 @@ pub fn delete_dialog(ctx: &egui::Context, st: &mut ChatState) {
         ui.set_max_width(440.0);
         let w = ui.label(delete_words(&room));
         st.rects.push(("delete-words".into(), w.rect));
-        ui.label(RichText::new(crate::git::purge::LIMITS).size(12.0).color(pal.faint));
+        ui.label(RichText::new(crate::git::purge::LIMITS).color(pal.faint));
         ui.add_space(4.0);
         ui.label("Reason (optional, the room sees it)");
         let r = ui.add(egui::TextEdit::singleline(&mut ask.reason).desired_width(f32::INFINITY));

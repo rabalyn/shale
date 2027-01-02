@@ -63,6 +63,8 @@ pub fn builtin() -> Registry<ScopeDesc> {
             text_input: false,
             shown_as: Where::ForgeTree,
         },
+        // EXT-571: the keys of the shared lists, read while the view or its panel has the keyboard
+        ScopeDesc { key: core("shared_lists"), label: "Shared lists (the view or the panel has the keyboard)", reserved: &[], isolated: true, overlaps_main_views: false, text_input: false, shown_as: Where::SharedLists },
     ];
     for desc in all {
         register(&mut reg, desc).expect("the built-in scopes do not clash");
@@ -91,6 +93,7 @@ impl SourceScope {
     pub const MAIL_VIEW: SourceScope = SourceScope(0);
     pub const CHAT_BOX: SourceScope = SourceScope(1);
     pub const FORGE_TREE: SourceScope = SourceScope(2);
+    pub const SHARED_LISTS: SourceScope = SourceScope(3);
 
     /// The scope of a key.
     #[cfg(test)]
@@ -114,6 +117,8 @@ impl Scope {
     pub const CHAT_BOX: Scope = Scope::Source(SourceScope::CHAT_BOX);
     /// The scope of the tree of the forge view while it has the keyboard (FRG-297).
     pub const FORGE_TREE: Scope = Scope::Source(SourceScope::FORGE_TREE);
+    /// The scope of the shared lists while their view has the keyboard (EXT-571).
+    pub const SHARED_LISTS: Scope = Scope::Source(SourceScope::SHARED_LISTS);
 
     /// The registry entry of a scope of a source.
     pub fn source_desc(self) -> Option<&'static ScopeDesc> {

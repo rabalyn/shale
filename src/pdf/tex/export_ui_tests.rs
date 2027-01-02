@@ -112,7 +112,8 @@ fn open_on_board(t: &mut T) {
 
 /// Frames until `done` holds.
 fn until(t: &mut T, what: &str, done: impl Fn(&T) -> bool) {
-    for _ in 0..3000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         t.hl.frames(&mut t.app, 1);
         if done(t) {
             return;
@@ -218,6 +219,7 @@ fn a_folder_has_the_engine_choice_and_only_the_kinds_that_can_hold_a_book() {
     for want in ["Template set", "Kind", "Reading order", "Save as", "A folder is printed as an article or a book"] {
         assert!(t.shows(want), "{want:?} in {:?}", t.painted());
     }
+    assert!(has(&t, "notices"), "the switch of a folder's book (SHAPE-113)");
     assert!(!t.shows_label("Paper") && !t.shows("Each note on a new page") && has(&t, "order") && has(&t, "folder-kinds"), "{:?}", t.painted());
     // the kind of the test page, the fields from the top folder note
     let tex = dialog(&t).tex.as_ref().unwrap();
@@ -373,6 +375,8 @@ fn the_contents_box_is_greyed_for_a_kind_without_contents() {
     put_set(&t);
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
+    // the switch of the makers' line, here as in the built-in dialog (SHAPE-113)
+    assert!(has(&t, "notices"));
     click(&mut t, "kind");
     click(&mut t, "kind:pub");
     assert!(dialog(&t).opts.toc);
@@ -1339,7 +1343,7 @@ fn a_job_that_crashed_is_an_error_in_the_dialog_and_a_dropped_job_asks_the_compi
     let busy = crate::busy::Busy::default();
     let mut tex = TexExport::new(&t.dir, "Plan".into(), "# Plan\n", None);
     let wait_idle = || {
-        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while busy.is_running(&TEX_EXPORT) {
             assert!(std::time::Instant::now() < end, "the task ends with its job");
             std::thread::sleep(Duration::from_millis(5));
@@ -1383,9 +1387,9 @@ fn save_the_tex_says_when_the_folder_cannot_be_made_and_a_note_names_its_templat
     let failure =
         Failure { headline: "x".into(), problems: vec![], log_tail: String::new(), document: std::sync::Arc::new(Document { tex: "\\documentclass{x}".into(), ..Document::default() }), set_dir: dir.join("set"), missing: Box::default() };
     let (blocked, out) = (dir.join("in-the-way/out.pdf"), dir.join("out.pdf"));
-    let e = save_tex(&failure, crate::vault::ExportPlace::Outside(&blocked)).unwrap_err();
+    let e = save_tex(&failure, std::path::Path::new(""), crate::vault::ExportPlace::Outside(&blocked)).unwrap_err();
     assert!(e.starts_with("The folder") && e.contains("could not be made"), "{e}");
-    let ok = save_tex(&failure, crate::vault::ExportPlace::Outside(&out)).unwrap();
+    let ok = save_tex(&failure, std::path::Path::new(""), crate::vault::ExportPlace::Outside(&out)).unwrap();
     assert_eq!(ok, dir.join("out-tex"));
     assert_eq!(std::fs::read_to_string(ok.join("main.tex")).unwrap(), "\\documentclass{x}");
     let props = |text: &str| crate::markdown::front_matter_values(text);

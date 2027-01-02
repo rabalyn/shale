@@ -222,7 +222,7 @@ impl H {
 
     /// Frames until `until` is true.
     fn settle(&mut self, what: &str, until: impl Fn(&H) -> bool) {
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             self.frame(vec![]);
             if until(self) {
@@ -286,6 +286,24 @@ impl H {
 
 fn attachment_named(name: &'static str) -> impl Fn(&EventItem) -> bool {
     move |e| matches!(&e.content, Content::Message(m) if m.attachment.as_ref().is_some_and(|a| a.name == name))
+}
+
+// spec: TXT-013
+#[test]
+fn txt_013_the_text_cursor_selects_in_a_chat_message_and_without_it_nothing_is_copied() {
+    let mut h = H::demo("chat-cursor", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    let press = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    h.frame(vec![press(egui::Key::End, Modifiers::SHIFT), Event::Copy]);
+    h.frame(vec![]);
+    assert_eq!(h.copied, None);
+    crate::text_select::text_cursor(&h.ctx, None, vec![]);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.frame(vec![press(egui::Key::End, Modifiers::SHIFT)]);
+    h.frame(vec![Event::Copy]);
+    h.frame(vec![]);
+    assert!(h.copied.as_deref().is_some_and(|t| !t.is_empty()), "{:?}", h.copied);
 }
 
 // spec: CHAT-106, CHAT-012
@@ -371,7 +389,7 @@ fn chat_108_a_thread_opens_beside_the_room_and_closes_again() {
     let mut h = H::demo("chat-thread", Some(DEV));
     h.settle("the thread root", |h| h.rect(&format!("thread:{THREAD_ROOT}")).is_some());
     // under load the room's items can still move when the first click lands: click again until the thread is open
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while h.st.open_threads.is_empty() {
         assert!(Instant::now() < end, "never: the thread opened");
         if h.rect(&format!("thread:{THREAD_ROOT}")).is_some() {
@@ -506,7 +524,8 @@ fn chat_101_the_window_keeps_drawing_while_the_source_is_slow() {
     // show it when it returns. So frames that return without it are frames that did not wait. Counted, not timed (DEV-130).
     let start = Instant::now();
     let mut drawn_without_the_answer = 0;
-    while !h.has("Merged. The release candidate is on its way.") && start.elapsed() < Duration::from_secs(120) {
+    let end = Instant::now() + test_dir::HANG_GUARD;
+    while !h.has("Merged. The release candidate is on its way.") && Instant::now() < end {
         h.frame(vec![]);
         if !h.has("Merged. The release candidate is on its way.") {
             drawn_without_the_answer += 1;
@@ -552,7 +571,7 @@ fn chat_109_the_sidebar_pane_lists_accounts_spaces_and_rooms_and_a_click_picks_a
     assert!(pick.is_none() && text.iter().any(|s| s.starts_with("No chat account yet")));
     let (demo, ben) = (fake::entry(), entry("ben"));
     st.sync_accounts(&[demo.clone(), ben.clone()]);
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !st.account(&demo.id).unwrap().rooms.loaded && Instant::now() < end {
         st.poll();
         std::thread::sleep(Duration::from_millis(5));
@@ -862,7 +881,7 @@ impl PaneH {
         let mut st = ChatState::new();
         st.set_ctx(&ctx);
         st.sync_accounts(std::slice::from_ref(entry));
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !st.account(&entry.id).unwrap().rooms.loaded && Instant::now() < end {
             st.poll();
             std::thread::sleep(Duration::from_millis(5));

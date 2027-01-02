@@ -219,3 +219,86 @@ fn ext_485_an_account_is_forgotten_a_cache_cleared_and_the_size_counted() {
     let other = s.handle(&json!({"op": "read", "account": "a", "document": "people"})).unwrap();
     assert_eq!(other["entries"], json!({"k": 1}), "an account whose name begins alike stays");
 }
+
+/// `big` with `n` entries that each fill a page.
+fn write_pages(s: &DeviceStore, n: usize) {
+    let value = "x".repeat(shale_source_protocol::STATE_PAGE - 2);
+    for i in 0..n {
+        write(s, "big", json!({ format!("k{i:02}"): value })).unwrap();
+    }
+}
+
+fn read_after(s: &DeviceStore, after: &str) -> Value {
+    s.handle(&json!({"op": "read", "account": "a/b", "vault": "v1", "document": "big", "after": after})).unwrap()
+}
+
+/// All pages of `big`: how many, and the keys.
+fn read_all(s: &DeviceStore) -> (usize, Vec<String>) {
+    let mut reply = read(s, "big").unwrap();
+    let mut keys: Vec<String> = Vec::new();
+    for pages in 1..=20 {
+        keys.extend(reply["entries"].as_object().unwrap().keys().cloned());
+        let Some(next) = reply.get("next").and_then(Value::as_str).map(str::to_string) else { return (pages, keys) };
+        reply = read_after(s, &next);
+    }
+    panic!("more than 20 pages");
+}
+
+// spec: EXT-621
+#[test]
+fn ext_621_a_document_read_in_pages_is_parsed_once() {
+    // the break: in `pages::DeviceStore::read` put `sorted(load(&dir, decl)?.0, after)` in the place of the `match kept`
+    let d = TestDir::new("state-parse-once");
+    let s = store(&d);
+    for n in [3, 6] {
+        write_pages(&s, n);
+        PARSES.set(0);
+        let (pages, keys) = read_all(&s);
+        assert_eq!((pages, keys.len()), (n, n));
+        assert_eq!(PARSES.get(), 1, "{n} pages, one parse");
+        assert!(s.kept().is_none(), "nothing is kept after the last page");
+    }
+}
+
+// spec: EXT-621
+#[test]
+fn ext_621_a_write_of_another_program_between_two_pages_is_seen() {
+    // the break: in `pages::DeviceStore::read` take `&& stamp == Some(k.stamp)` out of the filter
+    let d = TestDir::new("state-pages-changed");
+    let s = store(&d);
+    write_pages(&s, 3);
+    assert_eq!(read(&s, "big").unwrap()["next"], "k00");
+    write(&store(&d), "big", json!({"k01": "new"})).unwrap();
+    assert_eq!(read_after(&s, "k00")["entries"]["k01"], "new");
+}
+
+// spec: EXT-621
+#[test]
+fn ext_621_a_read_that_stops_half_way_is_let_go_by_the_next_operation() {
+    // the break: in `handle` take out `*self.kept() = None;`
+    let d = TestDir::new("state-pages-let-go");
+    let s = store(&d);
+    write_pages(&s, 3);
+    for other in [json!({"op": "size"}), json!({"op": "write", "account": "a/b", "vault": "v1", "document": "people", "set": {"k": 1}})] {
+        read(&s, "big").unwrap();
+        assert!(s.kept().is_some());
+        s.handle(&other).unwrap();
+        assert!(s.kept().is_none(), "{other}");
+    }
+    read(&s, "big").unwrap();
+    read(&s, "people").unwrap();
+    assert!(s.kept().is_none(), "another read ends it too");
+}
+
+// spec: EXT-621
+#[test]
+fn ext_621_a_document_damaged_between_two_pages_is_set_aside_as_before() {
+    // the break: as for another program's write: `&& stamp == Some(k.stamp)` out of the filter
+    let d = TestDir::new("state-pages-damaged");
+    let s = store(&d);
+    write_pages(&s, 3);
+    assert_eq!(read(&s, "big").unwrap()["next"], "k00");
+    std::fs::write(folder(&d).join("big.json"), b"{broken").unwrap();
+    assert_eq!(read_after(&s, "k00"), json!({}), "a cache starts empty");
+    assert!(names(&folder(&d)).iter().any(|n| n.starts_with("big.json.broken-")));
+}

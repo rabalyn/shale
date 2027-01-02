@@ -15,6 +15,25 @@ pub(super) struct BoxEdit {
     pub(super) seen: String,
     /// the size that the text `seen` makes (as closing the box measures it), `None` before the first key
     pub(super) size: Option<(f64, f64)>,
+    /// set when opening the box made the element (a new text, a first label): what `boundElements` of its shape was before
+    pub(super) made: Option<Option<Value>>,
+}
+
+/// Whether the box had no words and nothing was typed into it: it then leaves the drawing as it found it (DATA-031).
+pub(super) fn never_typed(text: &str, edit: &BoxEdit) -> bool {
+    edit.size.is_none() && edit.base.trim().is_empty() && text == edit.base
+}
+
+/// Take out the element `id` that opening a box made, and give its shape back the `boundElements` it had.
+fn take_out(elements: &mut Vec<Element>, id: &str, before: &Option<Value>) {
+    let container = elements.iter().find(|e| e.id == id).and_then(container_of);
+    if let Some(shape) = container.and_then(|c| elements.iter_mut().find(|e| e.id == c)) {
+        match before {
+            Some(v) => shape.extra.insert("boundElements".into(), v.clone()),
+            None => shape.extra.remove("boundElements"),
+        };
+    }
+    elements.retain(|e| e.id != id);
 }
 
 /// The size the text `text` makes in the element `id`, measured as closing the box does; `None` when the element is not there. The label of a
@@ -58,21 +77,32 @@ pub(super) fn close_box(elements: &mut [Element], id: &str, text: &str, size: (f
 impl DrawingDoc {
     /// Open the box of the element `id`; `text_buf` has its text.
     pub(super) fn open_box(&mut self, id: String) {
-        self.box_edit = BoxEdit { base: self.text_buf.clone(), seen: self.text_buf.clone(), size: None };
-        self.editing_text = Some(id);
+        self.box_edit = BoxEdit { base: self.ed.text_buf.clone(), seen: self.ed.text_buf.clone(), size: None, made: None };
+        self.ed.editing_text = Some(id);
     }
 
     /// End the box without changing the scene: the scene was replaced (an undo, or the element is gone), so the text of the box has no element.
     pub(super) fn drop_box(&mut self) {
-        self.editing_text = None;
-        self.text_buf.clear();
+        self.ed.editing_text = None;
+        self.ed.text_buf.clear();
         self.box_edit = BoxEdit::default();
+    }
+
+    /// End a box that was never typed into (its state already taken from `self`): what opening it made goes, and so does its
+    /// undo step.
+    pub(super) fn forget_box(&mut self, id: &str, edit: &BoxEdit) {
+        if let Some(before) = &edit.made {
+            take_out(&mut self.scene.elements, id, before);
+            self.ed.selection.retain(|s| s != id);
+            self.scene_written();
+        }
+        self.history.forget_if_unchanged(&self.scene.elements);
     }
 
     /// The element of the open box. When the scene was replaced and the element is gone, the box ends: no box points at an element that is gone or
     /// at another one (an undo, an outside change that is taken, a conflict).
     pub(super) fn box_of_a_live_element(&mut self) -> Option<String> {
-        let id = self.editing_text.clone()?;
+        let id = self.ed.editing_text.clone()?;
         if self.scene.elements.iter().any(|e| e.id == id) {
             return Some(id);
         }
@@ -80,14 +110,19 @@ impl DrawingDoc {
         None
     }
 
+    /// Whether the element `id` keeps the words it had instead of `text`: a text of a device that is emptied (DRAW-055).
+    pub(super) fn keeps_words(&self, id: &str, text: &str, edit: &BoxEdit) -> bool {
+        text.trim().is_empty() && !edit.base.trim().is_empty() && !self.split_fixed(&[id.to_string()]).1.is_empty()
+    }
+
     /// After the editor of the frame: when the typed text is another than the last frame saw, the drawing is changed (dirty, `last_edit`) and the
     /// size of the text is measured, for the one element and not for the drawing. A box that was opened and not changed marks nothing.
     pub(super) fn sync_box(&mut self, ctx: &egui::Context) {
-        if self.editing_text.is_none() || self.text_buf == self.box_edit.seen {
+        if self.ed.editing_text.is_none() || self.ed.text_buf == self.box_edit.seen {
             return;
         }
-        self.box_edit.seen.clone_from(&self.text_buf);
-        self.box_edit.size = self.editing_text.as_deref().and_then(|id| measure_box(ctx, &self.scene.elements, id, &self.text_buf));
+        self.box_edit.seen.clone_from(&self.ed.text_buf);
+        self.box_edit.size = self.ed.editing_text.as_deref().and_then(|id| measure_box(ctx, &self.scene.elements, id, &self.ed.text_buf));
         self.changed();
     }
 
@@ -95,9 +130,15 @@ impl DrawingDoc {
     /// (DATA-031). Without an open box, or with one that was not changed, it is the scene itself. The box, its cursor, the selection and the undo
     /// step are not touched: the changes are made in a copy.
     pub(crate) fn scene_as_closed(&self) -> Cow<'_, Scene> {
-        let (Some(id), text) = (self.editing_text.as_deref(), self.text_buf.as_str()) else { return Cow::Borrowed(&self.scene) };
+        let (Some(id), text) = (self.ed.editing_text.as_deref(), self.ed.text_buf.as_str()) else { return Cow::Borrowed(&self.scene) };
         let Some(current) = self.scene.elements.iter().find(|e| e.id == id) else { return Cow::Borrowed(&self.scene) };
-        if text == self.box_edit.base && !text.trim().is_empty() {
+        if never_typed(text, &self.box_edit) {
+            let Some(before) = &self.box_edit.made else { return Cow::Borrowed(&self.scene) };
+            let mut scene = self.scene.clone();
+            take_out(&mut scene.elements, id, before);
+            return Cow::Owned(scene);
+        }
+        if (text == self.box_edit.base && !text.trim().is_empty()) || self.keeps_words(id, text, &self.box_edit) {
             return Cow::Borrowed(&self.scene);
         }
         let mut scene = self.scene.clone();
@@ -110,11 +151,18 @@ impl DrawingDoc {
     /// Put what was typed into the open box into the scene, as closing the box does. An undo calls it first: the state it leaves behind for a
     /// redo then has the text.
     pub(super) fn put_typed_text_in_scene(&mut self) {
+        if let Some(id) = self.ed.editing_text.clone().filter(|_| never_typed(&self.ed.text_buf, &self.box_edit)) {
+            let edit = std::mem::take(&mut self.box_edit);
+            self.drop_box();
+            self.forget_box(&id, &edit);
+            return;
+        }
         let closed = match self.scene_as_closed() {
             Cow::Owned(scene) => scene,
             Cow::Borrowed(_) => return,
         };
         self.scene = closed;
+        self.scene_written();
     }
 
     /// A test types into the open box: the text is `text` and the frame has seen it.
@@ -124,13 +172,13 @@ impl DrawingDoc {
         crate::theme::install_fonts(&ctx);
         let mut out = ctx.run_ui(Default::default(), |_| {});
         out.textures_delta.clear();
-        self.text_buf = text.to_string();
+        self.ed.text_buf = text.to_string();
         self.sync_box(&ctx);
     }
 
     /// Whether a text box is open (tests).
     #[cfg(test)]
     pub(crate) fn box_is_open(&self) -> bool {
-        self.editing_text.is_some()
+        self.ed.editing_text.is_some()
     }
 }

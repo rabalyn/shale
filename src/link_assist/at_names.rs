@@ -46,11 +46,14 @@ impl LinkAssist {
         // where a list takes people, a group is one to be put in with all of them (EDIT-481)
         names.groups.clear();
         if people && groups() {
+            // made only when a row is a group: it looks at every note of the books
+            let mut labelled = None;
             for ((link, exists), label) in list.iter().zip(labels.iter_mut()) {
                 let target = link.split('|').next().unwrap_or(link);
                 let Some(rel) = exists.then(|| vault.resolve(target, None)).flatten().filter(|rel| crate::people::groups::model::is_group_note(vault, &self.books, rel)) else { continue };
                 let n = vault.notes.get(&rel).map_or(0, |note| crate::people::groups::model::person_notes(vault, &self.books, &rel, &note.text).len());
-                let name = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let all = labelled.get_or_insert_with(|| crate::people::groups::model::labelled(vault, &self.books, &self.book_names));
+                let name = all.iter().find(|(group, _)| *group == rel).map(|(_, shown)| shown.clone()).unwrap_or_default();
                 *label = crate::i18n::tr_args("attendees-group-row", &[("name", name.as_str()), ("people", crate::i18n::tr_count("attendees-group-people", n).as_str())]);
                 names.groups.push((link.clone(), rel));
             }

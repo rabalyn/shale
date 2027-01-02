@@ -326,6 +326,7 @@ mod tests {
             ("update.check", vec!["update", "check"]),
             ("update.install", vec!["update", "install"]),
             ("sync.now", vec!["sync", "now"]),
+            ("sync.drop-folder", vec!["sync", "drop-folder", "Media"]),
             ("sync.status", vec!["sync", "status"]),
             ("capture", vec!["capture", "--list"]),
         ];

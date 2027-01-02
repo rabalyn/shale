@@ -53,7 +53,7 @@ impl Drop for HeldClock {
 }
 
 /// How long `settle` waits for the background jobs before it fails.
-const SETTLE_LIMIT: Duration = Duration::from_secs(60);
+const SETTLE_LIMIT: Duration = test_dir::HANG_GUARD;
 
 /// Run `step` (one frame of the window, then the names of the jobs still running, as
 /// `ShaleApp::busy_jobs` gives them) until no job is left; fail naming the jobs when `limit` is
@@ -71,12 +71,12 @@ pub(crate) fn settle_within(limit: Duration, mut step: impl FnMut() -> Vec<&'sta
 }
 
 /// Run `step` (one frame of the window, then whether what the test waits for is there) until it
-/// holds, every 5 ms, for at most 120 s (a guard against a hang, never a speed limit, DEV-130); fail naming `what` after that. For what no job names:
+/// holds, every 5 ms, until the hang guard is over (never a speed limit, DEV-130); fail naming `what` after that. For what no job names:
 /// the sidebar search and the picker only hand a query to the search worker when a frame runs
 /// after the debounce (NAV-024), and a `settle` that sees the worker idle can come before that,
 /// on a slow or loaded machine (CI, #659). Fixed sleeps and frame counts break the same way.
 pub(crate) fn poll_until(what: &str, mut step: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + test_dir::HANG_GUARD;
     while !step() {
         assert!(Instant::now() < deadline, "never reached: {what}");
         std::thread::sleep(Duration::from_millis(5));
@@ -266,6 +266,15 @@ impl Headless {
         found
     }
 
+    /// The text of the widget that has the keyboard after a frame: its value, else its label; empty without one.
+    pub fn focused_text(&mut self, app: &mut ShaleApp) -> String {
+        self.ctx.enable_accesskit();
+        let mut out = self.frame(app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus);
+        node.and_then(|(_, n)| n.value().or_else(|| n.label())).unwrap_or_default().to_string()
+    }
+
     /// The place of a widget with this accessibility label (an icon button: its tooltip).
     pub fn find_label(&mut self, app: &mut ShaleApp, label: &str) -> Rect {
         self.try_label(app, label).unwrap_or_else(|| panic!("no {label:?} on screen"))
@@ -348,6 +357,52 @@ impl Headless {
         for _ in 0..n {
             self.frame(app, vec![]);
         }
+    }
+
+    /// Press and release `key`, then a few frames.
+    pub fn tap(&mut self, app: &mut ShaleApp, key: egui::Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.frame(app, vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
+        }
+        self.frames(app, 3);
+    }
+
+    /// The label (or value) of the widget that has the keyboard.
+    pub fn focused_label(&mut self, app: &mut ShaleApp) -> String {
+        self.ctx.enable_accesskit();
+        let mut out = self.frame(app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.label().or_else(|| n.value())).unwrap_or_default().to_string()
+    }
+
+    /// Walk the window with Tab until the menu key opens a menu that has `entry` (UX-002), as a person without a mouse finds
+    /// it; false when nothing that Tab reaches has it.
+    pub fn menu_by_tab(&mut self, app: &mut ShaleApp, entry: &str) -> bool {
+        for _ in 0..300 {
+            self.tap(app, egui::Key::Tab, Modifiers::NONE);
+            self.tap(app, egui::Key::F10, Modifiers::SHIFT);
+            if egui::Popup::is_any_open(&self.ctx) {
+                if self.try_label(app, entry).is_some() {
+                    return true;
+                }
+                self.tap(app, egui::Key::Escape, Modifiers::NONE);
+            }
+        }
+        false
+    }
+
+    /// Go down the open menu to the entry `entry` and press Enter.
+    pub fn choose_entry(&mut self, app: &mut ShaleApp, entry: &str) {
+        let mut passed = Vec::new();
+        for _ in 0..20 {
+            let at = self.focused_label(app);
+            if at == entry {
+                return self.tap(app, egui::Key::Enter, Modifiers::NONE);
+            }
+            passed.push(at);
+            self.tap(app, egui::Key::ArrowDown, Modifiers::NONE);
+        }
+        panic!("no entry {entry:?} in the menu: {passed:?}");
     }
 
     pub fn button(p: Pos2, b: PointerButton, pressed: bool) -> Event {

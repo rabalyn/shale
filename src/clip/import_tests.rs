@@ -644,3 +644,15 @@ fn clip_091_a_picture_name_that_another_file_holds_is_not_taken_for_the_same_pic
     assert_eq!(third, second);
     assert_eq!(files(&vault.path().join(media)).len(), 2);
 }
+
+// spec: DATA-064
+#[test]
+fn data_064_a_clip_is_not_written_to_a_drive_that_is_away() {
+    // the break: `write_clip_limited` without `write_path`
+    let d = test_dir::TestDir::new("clip-drive");
+    let root = crate::known_vaults::canonical(&d);
+    crate::git::drives::testing::away_drive(&root, ADDONS);
+    let tree = crate::git::TreeLock::for_vault(&root).hold();
+    assert!(write_clip(&tree, &root, ADDONS, "Clips", &clip("L", "<p>x</p>", json!({})), NOW).is_err());
+    assert_eq!(fs::read_dir(root.join(ADDONS)).unwrap().count(), 0);
+}

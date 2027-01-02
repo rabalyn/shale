@@ -1,5 +1,5 @@
 //! Seeds the Matrix test stack (rabalyn/shale#757, epic #764). Subcommands: `seed [--force]`,
-//! `seed-notify`, `seed-send` (#862), `seed-stack` (the local stack, DEV-178), `seed-bulk` (#1448), `receipt-seen`, `status`, `verify-responder`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
+//! `seed-notify`, `seed-send` (#862), `seed-stack` (the local stack, DEV-178), `seed-bulk` (#1448), `receipt-seen`, `status`, `verify-responder`, `sign-device`, `check-restore`, `scratch-room`, `scratch-send`, `scratch-edit`,
 //! `scratch-redact`, `scratch-clean` (a room of bob's own for tests that change messages, rabalyn/shale#827); gaia-ansible runs it
 //! (`playbooks/matrix-test-seed.yml`).
 // matrix-sdk's futures nest deep enough for `tokio::spawn`'s Send check
@@ -102,6 +102,14 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         delay_secs: u64,
     },
+    /// Test helper: the seeding device signs another device of the user without a comparison, as some clients let a person do by hand
+    SignDevice {
+        #[arg(long, default_value = "alice")]
+        user: String,
+        /// the id of the device to sign
+        #[arg(long)]
+        device: String,
+    },
     /// A fresh device restores from the key backup with the recovery key and decrypts the history
     CheckRestore {
         #[arg(long, default_value = "alice")]
@@ -180,6 +188,7 @@ async fn main() -> Result<()> {
         Command::Seed { force } => seed::seed(&envfile::Env::load(&env_file)?, &dirs, force).await,
         Command::VerifyResponder { user, timeout_secs, mode } => verify::responder(&envfile::Env::load(&env_file)?, &dirs, &user, Duration::from_secs(timeout_secs), mode).await,
         Command::VerifyRequest { user, mode, delay_secs } => verify::request(&envfile::Env::load(&env_file)?, &dirs, &user, mode, Duration::from_secs(delay_secs)).await,
+        Command::SignDevice { user, device } => verify::sign_device(&envfile::Env::load(&env_file)?, &dirs, &user, &device).await,
         Command::CheckRestore { user } => verify::check_restore(&envfile::Env::load(&env_file)?, &dirs, &user).await,
         Command::ScratchRoom => scratch::make_room(&envfile::Env::load(&env_file)?, &dirs).await,
         Command::ScratchClean { all } => scratch::clean(&envfile::Env::load(&env_file)?, &dirs, all).await,

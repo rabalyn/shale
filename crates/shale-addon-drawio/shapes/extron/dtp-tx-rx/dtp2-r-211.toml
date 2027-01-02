@@ -1,0 +1,60 @@
+format = 1
+name = "DTP2 R 211"
+title = "DTP2 receiver for HDMI"
+description = "Takes a DTP2 cable back to HDMI and audio."
+role = "receiver"
+keywords = ["dtp2", "receiver"]
+source = "Specifications DTP2 R 211, 5982-D6; DTP2 R 211 brochure rev. A4; DTP CrossPoint 4K brochure rev. F (article numbers)"
+body = "box"
+
+[[variants]]
+article = "60-1631-53"
+label = "As in the DTP CrossPoint 4K brochure"
+
+[[variants]]
+article = "60-1631-63"
+label = "As in the DTP2 R 211 brochure"
+
+[[ports]]
+id = "tp-in"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP2 in"
+protocol = "DTP2"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "rs232-ir-over-tp"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP"
+modes = ["ir"]
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

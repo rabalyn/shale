@@ -333,7 +333,7 @@ pub fn show(ui: &mut Ui, d: &mut SocialDialog, accounts: &[SocialAccountEntry], 
     if d.busy() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
     }
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
     // ---- the list
     if accounts.is_empty() {
         crate::theme::prose(ui, muted("No account yet. Add a Mastodon or Bluesky account below to read its feeds here."));
@@ -341,7 +341,7 @@ pub fn show(ui: &mut Ui, d: &mut SocialDialog, accounts: &[SocialAccountEntry], 
     let mut start_edit = None;
     for (i, e) in accounts.iter().enumerate() {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(e.account.network.label()).size(11.0).color(theme::palette().accent));
+            ui.label(egui::RichText::new(e.account.network.label()).small().color(theme::palette().accent));
             let name = if e.account.display_name.trim().is_empty() { e.account.handle.clone() } else { format!("{} (@{})", e.account.display_name, e.account.handle) };
             ui.label(name);
             ui.label(muted(&e.account.server));
@@ -416,7 +416,7 @@ pub fn show(ui: &mut Ui, d: &mut SocialDialog, accounts: &[SocialAccountEntry], 
                             d.open_sign_in(ui.ctx());
                         }
                         if d.app.is_some() {
-                            ui.label(egui::RichText::new("opened").size(12.0).color(theme::palette().muted));
+                            ui.label(egui::RichText::new("opened").color(theme::palette().muted));
                         }
                     });
                     ui.end_row();
@@ -445,7 +445,6 @@ pub fn show(ui: &mut Ui, d: &mut SocialDialog, accounts: &[SocialAccountEntry], 
             ui.add(
                 egui::Label::new(
                     egui::RichText::new("Use an app password, never your main password: Bluesky → Settings → Privacy and security → App passwords. It can be revoked there at any time. It goes to your system keyring.")
-                        .size(12.0)
                         .color(theme::palette().link_missing.gamma_multiply(0.85)),
                 )
                 .wrap(),
@@ -552,7 +551,7 @@ mod tests {
 
     /// Frames until the dialog's job has ended (the spinner is gone); the action it produced, if any.
     fn until_idle(ctx: &egui::Context, t: &mut f64, d: &mut SocialDialog) -> Option<DialogAction> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
         loop {
             let r = frame(ctx, t, vec![], d, &[]);
             if r.is_some() || !d.busy() {
@@ -766,7 +765,7 @@ mod tests {
         let (base, _h) = crate::http_curl::tests::mock_http(10, move |_, _, _, _| {
             if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 let _ = entered_tx.send(());
-                let _ = gate.recv_timeout(std::time::Duration::from_secs(20));
+                let _ = gate.recv_timeout(test_dir::HANG_GUARD);
             }
             (200, r#"{"accessJwt":"access","refreshJwt":"refresh","did":"did:plc:ada","handle":"job037.test"}"#.to_string())
         });
@@ -783,7 +782,7 @@ mod tests {
     }
 
     fn poll_until_idle(d: &mut SocialDialog) -> Option<DialogAction> {
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         loop {
             if let Some(a) = d.poll() {
                 return Some(a);
@@ -791,7 +790,7 @@ mod tests {
             if !d.busy() {
                 return None;
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(20), "the step ends");
+            assert!(std::time::Instant::now() < end, "the step ends");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -807,7 +806,7 @@ mod tests {
         let mut d = bluesky_form(&busy, &base);
         let ctx = egui::Context::default();
         d.sign_in(&ctx);
-        entered.recv_timeout(std::time::Duration::from_secs(20)).expect("the request is on its way");
+        entered.recv_timeout(test_dir::HANG_GUARD).expect("the request is on its way");
         assert_eq!(busy.list().iter().map(|t| t.label.clone()).collect::<Vec<_>>(), [format!("Signing in to {base}…")]);
         assert!(d.busy());
         // a second start is refused and does not lose the running one
@@ -841,13 +840,13 @@ mod tests {
         let (base, entered, release) = held_sign_in();
         let mut d = bluesky_form(&busy, &base);
         d.sign_in(&egui::Context::default());
-        entered.recv_timeout(std::time::Duration::from_secs(20)).expect("the request is on its way");
+        entered.recv_timeout(test_dir::HANG_GUARD).expect("the request is on its way");
         drop(d);
         assert!(busy.info(&SIGN_IN).is_some_and(|t| t.cancelling), "closing asked it to stop; it stays listed until it has");
         release.send(()).unwrap();
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while busy.is_running(&SIGN_IN) {
-            assert!(start.elapsed() < std::time::Duration::from_secs(20), "the task ends");
+            assert!(std::time::Instant::now() < end, "the task ends");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(crate::secrets::social_lookup(&base, "job037.test"), None, "no token was kept");

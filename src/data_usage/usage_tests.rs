@@ -266,7 +266,8 @@ fn a_clear_runs_in_the_background_once_and_is_recorded_across_restarts() {
     assert!(!u.start(CacheId::SOCIAL_PICTURES, Kind::Clear, &CacheRetention::default(), None, || {}), "never twice at once");
     assert!(u.running(CacheId::SOCIAL_PICTURES));
     let mut done = vec![];
-    for _ in 0..200 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         done.extend(u.poll(|| {}));
         if !done.is_empty() {
             break;
@@ -327,7 +328,8 @@ fn saved_counts_the_vault_by_kind_its_largest_parts_and_the_data_outside() {
     let mut u = DataUsage::new(p);
     u.refresh(|| {});
     assert!(u.saved.is_none() && u.any_running());
-    for _ in 0..200 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         u.poll(|| {});
         if u.saved.is_some() && u.stats.len() == CacheId::all().len() {
             break;
@@ -466,7 +468,8 @@ fn saved_counts_the_outside_media_the_vault_links_each_file_once_and_the_missing
 
 /// Poll until every job of `u` has ended.
 fn finish(u: &mut DataUsage) {
-    for _ in 0..500 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         u.poll(|| {});
         if !u.any_running() {
             return;
@@ -807,7 +810,8 @@ impl super::caches::AddonCache for Held {
 static HELD: Held = Held;
 
 fn wait_poll(u: &mut DataUsage) -> Vec<Finished> {
-    for _ in 0..300 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         let done = u.poll(|| {});
         if !done.is_empty() {
             return done;

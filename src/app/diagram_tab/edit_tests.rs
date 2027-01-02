@@ -166,6 +166,22 @@ fn ext_367_a_file_deleted_or_renamed_meanwhile_is_not_made_again_and_the_edits_c
     }
 }
 
+// spec: DATA-050, DATA-009
+#[test]
+fn data_050_a_diagram_of_a_vault_that_is_gone_stays_in_its_tab_and_no_folder_is_made() {
+    let _clock = HeldClock::new();
+    let mut w = plan_world("diagram-edit-vault-gone", SaveOut::Good);
+    move_a(&mut w);
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    std::fs::remove_dir_all(&root).unwrap();
+    save(&mut w);
+    // break: the `place::check` arm of `write_diagram` (the tab then only says that the file is gone, and no notice is raised)
+    assert!(!root.exists());
+    assert!(tab(&w).dirty(), "the edits stay");
+    assert!(crate::vault::place::was_refused(&root));
+    assert!(!toasts(&w).contains("Plan.boxes"), "one notice for all, no message for the file: {}", toasts(&w));
+}
+
 // spec: EXT-367, EXT-360
 #[test]
 fn ext_360_a_helper_that_dies_during_an_edit_or_during_a_save_is_started_again_and_the_edits_are_replayed() {
@@ -454,7 +470,7 @@ fn ext_367_the_end_of_the_program_writes_what_the_add_on_can_still_make() {
     let mut w = plan_world("diagram-edit-end", SaveOut::Good);
     move_a(&mut w);
     // break: `a.settle_diagrams(…)` in `keep_texts`
-    assert!(w.app.keep_texts(std::time::Duration::from_secs(30)).is_empty());
+    assert!(w.app.keep_texts(test_dir::HANG_GUARD).is_empty());
     assert_eq!(on_disk(&w), MOVED);
 }
 
@@ -790,7 +806,7 @@ fn ext_367_text_in_the_field_is_saved_when_the_tab_is_closed_the_vault_left_or_t
             // break: `tab.apply_typed()` in `ask_diagrams_to_save`
             "ask" => w.app.ask_diagrams_to_save(),
             "leave" => assert!(!w.app.leave_ready(&crate::app::vault_close::Leave::Start)),
-            "end" => assert!(w.app.keep_texts(std::time::Duration::from_secs(30)).is_empty()),
+            "end" => assert!(w.app.keep_texts(test_dir::HANG_GUARD).is_empty()),
             // break: `tab.apply_typed()` in `save_diagram`
             _ => ask_save(&mut w),
         }
@@ -990,4 +1006,27 @@ fn vault_078_save_as_writes_the_edits_of_a_diagram_only_as_a_checked_file() {
     assert_eq!(std::fs::read(w.vault.join("New.boxes")).unwrap(), MOVED);
     // break: `doc.written` in `diagram_copy_written`
     assert!(w.app.dirty_buffers().is_empty());
+}
+
+// spec: SEC-033
+#[test]
+fn sec_033_an_attachment_of_a_deleted_message_stays_and_is_named_while_a_diagram_has_unsaved_changes() {
+    use crate::git::{purge, TreeGuard};
+    let mut w = plan_world("diagram-attachment", SaveOut::Good);
+    let root = w.vault.to_path_buf();
+    crate::fsutil::write_atomic(&root.join("Day.md"), b"x\n").unwrap();
+    // (the attachment is still there, and what the lasting report names)
+    let delete = |w: &mut W, name: &str| {
+        let file = crate::media::save_bytes(TreeGuard::shared_test(), &root, name, name.as_bytes(), (2026, 11, 20)).unwrap();
+        let vault = w.app.vault.as_mut().unwrap();
+        let mut io = crate::app::chat_archive::app_io!(w.app, vault, Some(TreeGuard::shared_test()));
+        crate::chat::archive::purge::after_deletion(&mut io, Path::new("Day.md"), "$e:x", &format!("![[{}]]", crate::vault::rel_to_string(&file))).unwrap();
+        let named = purge::read_report(&purge::store_dir(&root).unwrap()).map(|r| r.remains.iter().map(|m| m.reason).collect::<Vec<_>>()).unwrap_or_default();
+        (root.join(&file).exists(), named)
+    };
+    assert_eq!(delete(&mut w, "saved.png"), (false, vec![]), "a diagram without changes holds back nothing");
+    move_a(&mut w);
+    assert!(tab(&w).dirty());
+    // break: the `BufferKind::Diagram` arm of `AppIo::open_files`
+    assert_eq!(delete(&mut w, "unsaved.png"), (true, vec![purge::Reason::FileKept]));
 }

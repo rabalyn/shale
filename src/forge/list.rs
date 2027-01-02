@@ -6,18 +6,24 @@ use super::state::{ForgeState, ListData, ListUi};
 use super::text::{ago, line};
 use super::*;
 use crate::theme;
+use crate::typed_ahead::{self, After};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Modifiers, Rect, RichText, Sense, Ui, Vec2};
 
 /// The height of a row.
-pub const ROW_H: f32 = 26.0;
+const ROW_H: f32 = 26.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+pub fn row_h() -> f32 {
+    crate::fonts::px(ROW_H)
+}
 /// The room the title keeps at least before a cell on the right is left out.
 const TITLE_MIN: f32 = 200.0;
 /// The room between the title and the cell after it.
 const TITLE_GAP: f32 = 10.0;
 
-/// The id of the filter box (a key focuses it).
-fn filter_id() -> egui::Id {
-    egui::Id::unique("forge-filter-box")
+/// The id of the filter box of the view in pane `pane` (a key focuses it).
+pub(super) fn filter_id(pane: usize) -> egui::Id {
+    egui::Id::unique(("forge-filter-box", pane))
 }
 
 /// The rows the filter box leaves of a page: each row is matched as `#id title labels author` with the fuzzy matcher of the notes.
@@ -89,7 +95,9 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     st.want_list(&key);
     let data = st.lists.get(&key).cloned();
     let rows = filter_rows(data.as_ref(), &u.text);
-    keys(ui, &mut u, &rows, data.as_ref().and_then(|d| d.next_page));
+    if st.place.focused {
+        keys(ui, &mut u, &rows, data.as_ref().and_then(|d| d.next_page), filter_id(st.place.pane));
+    }
     // the page may have changed by a key: the footer and the rows are of the page that is shown now
     let key = ListKey { r: r.clone(), filter: u.filter.clone(), page: u.page() };
     st.want_list(&key);
@@ -102,7 +110,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
         ItemKind::Run if data.as_ref().is_some_and(|d| d.items.iter().any(|i| super::ci::is_live(i.ci))) => st.note_poll(ForgeCommand::List(key.clone())),
         ItemKind::Issue | ItemKind::Run => {}
     }
-    egui::Panel::bottom(egui::Id::unique(("forge-footer", r.account.as_str(), r.repo.as_str(), r.kind))).show(ui, |ui| footer(ui, st, &key, &mut u, data.as_ref()));
+    egui::Panel::bottom(egui::Id::unique(("forge-footer", st.place.pane, r.account.as_str(), r.repo.as_str(), r.kind))).show(ui, |ui| footer(ui, st, &key, &mut u, data.as_ref()));
     notices(ui, st, &key, data.is_some());
     if data.is_some() && rows.is_empty() {
         // (a page of a list that is filtered here may be empty with more to come, FRG-310)
@@ -156,7 +164,7 @@ fn chips(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi) {
             label_menu(ui, st, r, u);
         }
         let hint = if r.kind == ItemKind::Run { crate::i18n::tr("forge-filter-hint-branch") } else { crate::i18n::tr("forge-filter-hint") };
-        let resp = ui.add(egui::TextEdit::singleline(&mut u.text).id(filter_id()).hint_text(hint).desired_width(220.0));
+        let resp = ui.add(egui::TextEdit::singleline(&mut u.text).id(filter_id(st.place.pane)).hint_text(hint).desired_width(220.0));
         st.rects.push(("forge:filter".into(), resp.rect));
         if resp.lost_focus() {
             if ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -218,15 +226,25 @@ fn label_menu(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi) {
 }
 
 /// `j` and `k` move the row, Enter opens it, `n` and `p` turn the page, `/` goes to the filter box. The keys are read while no text field has the keyboard.
-fn keys(ui: &mut Ui, u: &mut ListUi, rows: &[Item], next: Option<u32>) {
+fn keys(ui: &mut Ui, u: &mut ListUi, rows: &[Item], next: Option<u32>, filter: egui::Id) {
     let ctx = ui.ctx().clone();
     if ctx.text_edit_focused() {
         return;
     }
-    if pressed(ui, Key::Slash) {
-        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(t) if t == "/")));
-        ctx.memory_mut(|m| m.request_focus(filter_id()));
-    }
+    // one press at a time, in the order pressed (KEY-091); what follows "/" belongs to the filter (KEY-092)
+    typed_ahead::in_order(&ctx, || {
+        if pressed(ui, Key::Slash) {
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(t) if t == "/")));
+            ctx.memory_mut(|m| m.request_focus(filter));
+            return After::Opened;
+        }
+        row_keys(ui, u, rows, next);
+        After::GoOn
+    });
+}
+
+/// The keys of the rows and the pages, for the one press that is shown.
+fn row_keys(ui: &mut Ui, u: &mut ListUi, rows: &[Item], next: Option<u32>) {
     if pressed(ui, Key::J) && u.cursor + 1 < rows.len() {
         u.cursor += 1;
         reveal(u);
@@ -259,7 +277,7 @@ fn reveal(u: &mut ListUi) {
     if u.viewport <= 0.0 {
         return;
     }
-    let (top, bottom) = (u.cursor as f32 * ROW_H, (u.cursor + 1) as f32 * ROW_H);
+    let (top, bottom) = (u.cursor as f32 * row_h(), (u.cursor + 1) as f32 * row_h());
     if top < u.offset {
         u.scroll_to = Some(top);
     } else if bottom > u.offset + u.viewport {
@@ -339,7 +357,7 @@ fn rows_view(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi, row
     let mut clicked: Option<usize> = None;
     let mut seen: Vec<String> = Vec::new();
     let mut row_rects: Vec<(String, Rect)> = Vec::new();
-    let out = area.show_rows(ui, ROW_H, rows.len(), |ui, range| {
+    let out = area.show_rows(ui, row_h(), rows.len(), |ui, range| {
         for i in range {
             let item = &rows[i];
             seen.push(r.item_key(&item.id));
@@ -375,7 +393,7 @@ fn cell(ui: &Ui, rect: Rect, text: &str, size: f32, colour: Color32, mono: bool)
 
 /// Draws the title of a row in one line, ending in "…" where it does not fit (FRG-312); whether it was shortened.
 fn title_cell(ui: &Ui, rect: Rect, text: &str, colour: Color32) -> bool {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), crate::fonts::font(13.5), colour);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), theme::body_font(), colour);
     job.wrap = egui::text::TextWrapping { max_width: rect.width(), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let galley = ui.painter().layout_job(job);
     let shortened = galley.elided;
@@ -400,13 +418,14 @@ fn chip(ui: &Ui, rect: Rect, text: &str, fg: Color32, bg: Color32) {
 /// is not known (no chip, and the hover says it is not loaded yet, never that there is no CI).
 fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, cursor: bool, ci: Option<Ci>) -> egui::Response {
     let pal = theme::palette();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h()), Sense::click());
+    crate::clickable::focus_ring(ui, &resp);
     if selected || cursor || resp.hovered() {
         let fill = if selected { pal.bg_active } else { pal.bg_hover };
         ui.painter().rect_filled(rect.shrink2(Vec2::new(0.0, 1.0)), CornerRadius::same(3), fill);
     }
     let mid = rect.center().y;
-    let cell_rect = |x: f32, w: f32| Rect::from_min_max(egui::pos2(x, mid - ROW_H / 2.0 + 2.0), egui::pos2(x + w, mid + ROW_H / 2.0 - 2.0));
+    let cell_rect = |x: f32, w: f32| Rect::from_min_max(egui::pos2(x, mid - row_h() / 2.0 + 2.0), egui::pos2(x + w, mid + row_h() / 2.0 - 2.0));
     let shown = ci.unwrap_or(Ci::None);
     let mut x = rect.min.x + 6.0;
     match kind {
@@ -486,7 +505,7 @@ pub fn label_chips(ui: &Ui, rect: Rect, labels: &[Label]) {
     let pal = theme::palette();
     let mut x = rect.min.x;
     for l in labels {
-        let galley = ui.painter().layout_no_wrap(l.name.clone(), crate::fonts::font(11.5), pal.text);
+        let galley = ui.painter().layout_no_wrap(l.name.clone(), theme::mark_font(), pal.text);
         let w = galley.size().x + 10.0;
         if x + w > rect.max.x {
             break;
@@ -494,7 +513,7 @@ pub fn label_chips(ui: &Ui, rect: Rect, labels: &[Label]) {
         let colour = l.colour.map_or(pal.faint_bg, |[r, g, b]| Color32::from_rgb(r, g, b).gamma_multiply(0.35));
         let chip_rect = Rect::from_min_size(egui::pos2(x, rect.min.y + 3.0), Vec2::new(w, rect.height() - 6.0));
         ui.painter().rect_filled(chip_rect, CornerRadius::same(4), colour);
-        ui.painter().with_clip_rect(chip_rect).text(chip_rect.left_center() + Vec2::new(5.0, 0.0), Align2::LEFT_CENTER, &l.name, crate::fonts::font(11.5), pal.text);
+        ui.painter().with_clip_rect(chip_rect).text(chip_rect.left_center() + Vec2::new(5.0, 0.0), Align2::LEFT_CENTER, &l.name, theme::mark_font(), pal.text);
         x += w + 4.0;
     }
 }

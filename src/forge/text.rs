@@ -158,7 +158,7 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
     for block in &parts {
         let hit = match block {
             Block::Heading(t) => {
-                crate::text_select::label(ui, egui::Label::new(RichText::new(strip_marks(t)).strong().size(15.0).color(pal.heading)).wrap());
+                crate::text_select::label(ui, egui::Label::new(RichText::new(strip_marks(t)).strong().size(theme::subheading_size()).color(pal.heading)).wrap());
                 None
             }
             Block::Para(t) => crate::ui_text::rich_text_hover(ui, t, 14.0, pal.text, &link_hover),
@@ -169,7 +169,7 @@ pub fn draw_body(ui: &mut Ui, body: &str, truncated: bool) -> Option<String> {
                 None
             }
             Block::Code(t) => {
-                egui::Frame::new().fill(pal.code_bg).inner_margin(egui::Margin::same(6)).show(ui, |ui| crate::text_select::label(ui, egui::Label::new(RichText::new(t).monospace().size(13.0).color(pal.code)).wrap()));
+                egui::Frame::new().fill(pal.code_bg).inner_margin(egui::Margin::same(6)).show(ui, |ui| crate::text_select::label(ui, egui::Label::new(RichText::new(t).monospace().color(pal.code)).wrap()));
                 None
             }
             Block::Rule => {

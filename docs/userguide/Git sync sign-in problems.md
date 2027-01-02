@@ -17,6 +17,19 @@ The server answered "authentication failed". Either the user name or the token i
 
 Without a keyring (some Linux setups) Shale cannot keep a token: use an SSH key instead.
 
+If a credential helper of your own keeps the login (Git Credential Manager, for example): it cannot go online to renew a login that ran out while a sync runs. Sign in again with it, for instance with a `git fetch` in a terminal, and sync again.
+
+A password or token that the server refuses is taken out of the file of git's `store` helper (`~/.git-credentials`, or the file that `--file` names). When Shale cannot do that safely, for example because the file is locked, the sync message names the file: remove the line of the server there, or sign in again with your helper.
+
+# Shale has no password for the server
+
+Git asked for a password and Shale had none to hand over: no token is kept for this server and the user name of its address, and no credential helper of yours has one.
+
+1. In Settings → Add-ons → Sync press **Turn on sync…** again, choose the same server, and enter the token at the sign-in step.
+2. If you keep the login in a credential helper of your own, check that it has one for this server and user name.
+
+A sync message that begins "Shale could not hand over the password" says why Shale could not work the login out.
+
 # The server wants a token, not a password
 
 Your server refused a password. GitHub no longer takes passwords for git, and a GitLab, Forgejo or Gitea account with two-factor login (2FA) can only sign in to git with a **personal access token**. The password of your account is never what Shale needs.

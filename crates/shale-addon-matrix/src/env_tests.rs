@@ -223,7 +223,7 @@ impl Stack {
         self.as_user(user);
         let target = target.map(str::to_string).unwrap_or_else(|| self.env.user_id(user));
         signed.window.handle.send(Command::SignIn { account: None, target, legacy });
-        let deadline = Instant::now() + SIGN_IN;
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         while Instant::now() < deadline {
             if let Ok(problem) = self.problems.try_recv() {
                 panic!("the headless browser: {problem}");
@@ -239,7 +239,7 @@ impl Stack {
                 _ => {}
             }
         }
-        panic!("the sign-in did not end in {SIGN_IN:?}; events: {:?}", signed.window.seen);
+        panic!("the sign-in did not end within the guard against a hang; events: {:?}", signed.window.seen);
     }
 }
 
@@ -294,7 +294,7 @@ impl Drop for Signed {
         for account in std::mem::take(&mut self.accounts) {
             self.window.handle.send(Command::SignOut { account });
             // the answer decides nothing here: the test's own result is the one that counts
-            let _ = self.window.handle.recv_timeout(Duration::from_secs(60));
+            let _ = self.window.handle.recv_timeout(test_dir::HANG_GUARD);
         }
     }
 }
@@ -320,7 +320,7 @@ fn token_works(homeserver: &str, session: AuthSession) -> Result<bool, String> {
 /// Whether the server comes to refuse a session whose sign-out it has confirmed. Synapse has been seen to accept the token once more right after its answer to
 /// the logout, also to a bare SDK client (#1243), so it is asked until it refuses; one that it goes on accepting is `false`.
 fn comes_to_refuse(homeserver: &str, session: &AuthSession) -> bool {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     let mut accepted = 0;
     while token_works(homeserver, session.clone()).unwrap() {
         accepted += 1;
@@ -721,6 +721,8 @@ impl Timeline {
 #[derive(Default)]
 struct Watch {
     info: Option<crate::model::AccountInfo>,
+    /// every state of this device that was told, in order (CHAT-300)
+    trusts: Vec<crate::model::TrustState>,
     rooms: Rooms,
     timelines: std::collections::HashMap<crate::model::TimelineId, Timeline>,
     media: std::collections::HashMap<crate::model::MediaKey, Result<Vec<u8>, String>>,
@@ -753,7 +755,10 @@ impl Watch {
             ChatUpdate::ArchiveTouched { room, events } => self.touched.extend(events.into_iter().map(|e| (room.clone(), e))),
             ChatUpdate::KeysArrived { rooms } => self.keys.extend(rooms),
             ChatUpdate::ArchiveEvents { events, failed, .. } => self.answers.push((events, failed)),
-            ChatUpdate::Account(i) => self.info = Some(i),
+            ChatUpdate::Account(i) => {
+                self.trusts.push(i.trust);
+                self.info = Some(i);
+            }
             ChatUpdate::Rooms(d) => self.rooms.apply(d),
             ChatUpdate::Timeline { id, diffs } => self.timelines.entry(id).or_default().apply(diffs),
             ChatUpdate::Pagination { id, state } => self.timelines.entry(id).or_default().pagination = state,
@@ -794,11 +799,11 @@ impl Watch {
 }
 
 impl Signed {
-    /// Take in the chat's updates until `done` says so (panics after two minutes, with what the chat said).
+    /// Take in the chat's updates until `done` says so (panics when the guard against a hang ends, with what the chat said).
     fn watch(&mut self, w: &mut Watch, what: &str, mut done: impl FnMut(&Watch) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         while !done(w) {
-            assert!(Instant::now() < deadline, "waited two minutes for {what}; errors: {:?}; info: {:?}", w.errors, w.info);
+            assert!(Instant::now() < deadline, "the guard against a hang ended while waiting for {what}; errors: {:?}; info: {:?}", w.errors, w.info);
             self.step(w);
         }
     }
@@ -1533,12 +1538,12 @@ impl NewDevice {
     fn compare_and_finish(&mut self, other: &Helper, emoji: &[crate::model::Emoji]) {
         use crate::model::TrustState;
         use crate::model::{TrustCmd, Verify};
-        let theirs = other.wait_for("EMOJI", Duration::from_secs(60));
+        let theirs = other.wait_for("EMOJI", test_dir::HANG_GUARD);
         assert!(theirs.ends_with(&symbols(emoji)), "the pictures differ: here {:?}, there {theirs:?}", symbols(emoji));
         self.trust(TrustCmd::Confirm);
         self.signed.watch(&mut self.w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
         assert_eq!(self.w.verifies.last(), Some(&Verify::Done), "{:?}", self.w.verifies);
-        other.wait_for("DONE", Duration::from_secs(60));
+        other.wait_for("DONE", test_dir::HANG_GUARD);
         let seeding = self.seeding.clone();
         self.signed.watch(&mut self.w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust != TrustState::Unverified));
         self.signed.watch(&mut self.w, "the device list after it", |w| w.devices.iter().any(|d| d.this && d.verified) && w.devices.iter().any(|d| d.id == seeding));
@@ -1556,7 +1561,7 @@ fn matrix_env_trust_a_new_device_is_verified_with_the_seeding_device_by_comparin
     // the seeding device answers in the background, starts the comparison itself, and says READY when it listens
     let Some(mut d) = new_device_of_alice("matrix-env-trust-sas") else { return };
     let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "start"]);
-    responder.wait_for("READY", Duration::from_secs(180));
+    responder.wait_for("READY", test_dir::HANG_GUARD);
     // the devices of the account: this one is not verified, the seeding one is
     d.trust(TrustCmd::ListDevices);
     let seeding = d.seeding.clone();
@@ -1583,7 +1588,7 @@ fn matrix_env_trust_a_device_that_only_accepts_the_request_is_asked_to_compare_b
     use crate::model::TrustCmd;
     let Some(mut d) = new_device_of_alice("matrix-env-trust-accept-only") else { return };
     let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "accept-only"]);
-    responder.wait_for("READY", Duration::from_secs(180));
+    responder.wait_for("READY", test_dir::HANG_GUARD);
     d.trust(TrustCmd::Request { device: None });
     let emoji = d.pictures();
     d.compare_and_finish(&responder, &emoji);
@@ -1612,6 +1617,36 @@ fn matrix_env_trust_a_request_of_another_device_is_accepted_and_the_comparison_s
     d.signed.sign_out(&id);
 }
 
+// the account's identity signed this device, but nobody verified that identity here: the state and the list of devices both say "not verified",
+// until the recovery key verifies the identity
+// spec: CHAT-300, CHAT-301, CHAT-322
+#[test]
+#[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
+fn matrix_env_trust_a_device_that_was_signed_without_a_comparison_is_not_called_verified() {
+    use crate::model::{Recover, TrustCmd, TrustState};
+    let Some(key) = alice_recovery_key() else { return };
+    let Some(mut d) = new_device_of_alice("matrix-env-trust-signed") else { return };
+    let device = d.alice.device_id.clone();
+    assert_eq!(tool_says(&d.tool, &["sign-device", "--user", "alice", "--device", &device], "sign-device"), format!("SIGNED {device}"));
+    // each list asks the server for the account's devices first, so the signature is known here after the first one, and what the state makes of
+    // it was told before the second one is there
+    for _ in 0..2 {
+        d.w.devices.clear();
+        d.trust(TrustCmd::ListDevices);
+        d.signed.watch(&mut d.w, "the devices", |w| w.devices.iter().any(|x| x.this));
+        assert!(d.w.devices.iter().all(|x| !x.verified), "{:?}", d.w.devices);
+    }
+    assert!(d.w.trusts.iter().all(|t| *t == TrustState::Unverified), "{:?}", d.w.trusts);
+    // the recovery key verifies the identity: now both say so
+    d.trust(TrustCmd::Recover(key));
+    d.signed.watch(&mut d.w, "the recovery", |w| w.recovers.last() == Some(&Recover::Done));
+    d.signed.watch(&mut d.w, "a verified device", |w| w.info.as_ref().is_some_and(|i| i.trust == TrustState::Verified));
+    d.trust(TrustCmd::ListDevices);
+    d.signed.watch(&mut d.w, "the verified device in the list", |w| w.devices.iter().any(|x| x.this && x.verified));
+    let id = d.alice.id.clone();
+    d.signed.sign_out(&id);
+}
+
 // spec: CHAT-302, CHAT-312, CHAT-322
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
@@ -1619,13 +1654,13 @@ fn matrix_env_trust_a_cancel_after_the_request_is_ready_stops_the_other_device_t
     use crate::model::{TrustCmd, Verify};
     let Some(mut d) = new_device_of_alice("matrix-env-trust-cancel") else { return };
     let responder = Helper::spawn(&d.tool, &["verify-responder", "--user", "alice", "--timeout-secs", "600", "--mode", "accept-only"]);
-    responder.wait_for("READY", Duration::from_secs(180));
+    responder.wait_for("READY", test_dir::HANG_GUARD);
     d.trust(TrustCmd::Request { device: None });
-    responder.wait_for("ready, waiting", Duration::from_secs(60));
+    responder.wait_for("ready, waiting", test_dir::HANG_GUARD);
     d.trust(TrustCmd::Cancel);
     d.signed.watch(&mut d.w, "the end of the verification", |w| w.verifies.last().is_some_and(Verify::finished));
     assert!(matches!(d.w.verifies.last(), Some(Verify::Cancelled { reason }) if reason.contains("you cancelled it")), "{:?}", d.w.verifies);
-    let theirs = responder.wait_for("CANCELLED", Duration::from_secs(60));
+    let theirs = responder.wait_for("CANCELLED", test_dir::HANG_GUARD);
     assert!(!theirs.is_empty());
     let id = d.alice.id.clone();
     d.signed.sign_out(&id);
@@ -1679,11 +1714,11 @@ impl Duo {
         }
     }
 
-    /// Updates until `done` says so (two minutes at most).
+    /// Updates until `done` says so (panics when the guard against a hang ends).
     fn until(&mut self, what: &str, mut done: impl FnMut(&Watch, &Watch) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         while !done(&self.wa, &self.wb) {
-            assert!(Instant::now() < deadline, "waited two minutes for {what}; alice: {:?} {:?}; bob: {:?} {:?}", self.wa.errors, self.wa.info, self.wb.errors, self.wb.info);
+            assert!(Instant::now() < deadline, "the guard against a hang ended while waiting for {what}; alice: {:?} {:?}; bob: {:?} {:?}", self.wa.errors, self.wa.info, self.wb.errors, self.wb.info);
             self.step();
         }
     }

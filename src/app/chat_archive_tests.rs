@@ -1,7 +1,7 @@
 //! Archiving chats in the window: the consent gate, a save, the automatic archive, a note that is
 //! open, and the search finding what was archived (CHAT-400 … CHAT-413).
 
-use super::chat_archive::{clipboard_holds, forget_clipboard, AppIo};
+use super::chat_archive::{app_io, clipboard_holds, forget_clipboard};
 use super::*;
 use crate::app::tests::test_app;
 use crate::chat::archive::consent;
@@ -40,7 +40,7 @@ pub(super) fn setup(tag: &str) -> Setup {
 
 impl Setup {
     pub(super) fn tick_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
-        let end = Instant::now() + Duration::from_secs(15);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !done(&self.app) {
             assert!(Instant::now() < end, "never: {what}");
             self.app.chat_tick(&self.ctx);
@@ -470,7 +470,7 @@ fn chat_413_archived_messages_are_found_by_the_search_of_the_vault_with_their_fr
 impl Setup {
     /// Frames until the condition holds; the automatic archive looks at its rooms in every one.
     fn run_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !done(&self.app) {
             assert!(Instant::now() < end, "never: {what}");
             self.app.chat.archive.last_auto = None;
@@ -734,15 +734,11 @@ fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo
     let entry = s.app.cfg.chat_accounts[0].clone();
     let events = fake::FakeData::demo(crate::chat::archive::render::tests::BASE).events[fake::DEV].clone();
     let vault = s.app.vault.as_mut().unwrap();
-    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
+    let mut io = app_io!(s.app, vault, Some(crate::git::TreeGuard::shared_test()));
     let room = crate::chat::archive::auto::Room { entry: &entry, room_id: fake::DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
     crate::chat::archive::auto::sync_room(&mut io, &room, &events).unwrap();
     let id = s.event("Release plan");
-    let rel = crate::chat::archive::index::Index::read(&AppIo { vault: s.app.vault.as_mut().unwrap(), notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) })
-        .find(&entry.user_id, &id)
-        .unwrap()
-        .0
-        .clone();
+    let rel = crate::chat::archive::index::Index::read(&app_io!(s.app, s.app.vault.as_mut().unwrap(), Some(crate::git::TreeGuard::shared_test()))).find(&entry.user_id, &id).unwrap().0.clone();
     s.app.open(&rel, false);
     assert!(s.app.notes[&rel].text.contains("Release plan"));
     s.app.undo.of(&rel).checkpoint("one");
@@ -750,7 +746,7 @@ fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo
     let mut gone = crate::chat::archive::render::tests::demo_event("Release plan");
     gone.content = crate::chat::Content::Redacted;
     let vault = s.app.vault.as_mut().unwrap();
-    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
+    let mut io = app_io!(s.app, vault, Some(crate::git::TreeGuard::shared_test()));
     crate::chat::archive::follow::apply(&mut io, &entry, &[gone]).unwrap();
     let doc = &s.app.notes[&rel];
     assert!(doc.dirty && doc.text.contains("*Message deleted*") && !doc.text.contains("Release plan"), "the buffer: {}", doc.text);
@@ -986,7 +982,7 @@ fn vault_077_a_chat_file_written_before_a_folder_move_is_linked_where_it_is_afte
     s.run_until("a write of a file", |a| a.chat.archive.files.is_writing());
     // the write ends before the window takes its result in
     let data = s.app.vault.as_ref().unwrap().root.join("addons").join("Chat").join("data");
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     let file = loop {
         if let Some(f) = walk(&data).into_iter().find(|p| p.parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().ends_with(" files"))) {
             break f;

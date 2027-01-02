@@ -127,7 +127,7 @@ impl ShaleApp {
         if front.is_empty() {
             return self.put_template(at, made.text, made.cursor, None);
         }
-        let plan = merge::plan(&at.seen, front, &self.merge_owned());
+        let plan = merge::plan(&at.seen, front, &self.merge_owned()).held_lists_are_same();
         let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
         let (questions, summary) = (plan.questions(), plan.summary());
         let title = tr_args("tpl-merge-title", &[("template", name)]);
@@ -154,8 +154,8 @@ impl ShaleApp {
         let (body, cursor) = merge::fit_at(&text, replace.start, &body, cursor);
         let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) else { return };
         match front {
-            Some(front) => tab.editor.insert_template_merged(&at.note, replace, body, cursor, front),
-            None => tab.editor.insert_template(&at.note, replace, body, cursor),
+            Some(front) => tab.editor.insert_template_merged((at.note.as_path(), text.as_str()), replace, body, cursor, front),
+            None => tab.editor.insert_template((at.note.as_path(), text.as_str()), replace, body, cursor),
         }
         if let Some(c) = &self.ctx {
             c.request_repaint();

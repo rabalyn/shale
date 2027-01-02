@@ -1,25 +1,27 @@
 # GitHub builds releases here (ADR-0017): this workflow runs for version tags and by hand, never
 # for a push to `main` (which reaches GitHub from Forgejo's mirror job, BUILD-016) or a pull
 # request, so the public runners are not used for day-to-day work. The one other GitHub workflow is
-# main-check.yml (ADR-0025, BUILD-039): macOS and Windows tests of `main` per green check tag and, by hand, of the
-# trial branch. The
-# jobs below restore no cache (FORGE-026: a cache saved from `main` must not reach a release). Day-to-day CI for Linux and the
-# daily dependency audit run on the homelab Forgejo instead: .forgejo/workflows/ci.yml and
-# security.yml.
+# main-check.yml (ADR-0025, ADR-0094, BUILD-039): Linux, macOS and Windows tests of `main` per green check tag and, by
+# hand, of the trial branch. The
+# jobs below restore no cache (FORGE-026: a cache saved from `main` must not reach a release). The full check of a tag runs on
+# the owner's computer (ADR-0094); the homelab Forgejo runs light checks (.forgejo/workflows/ci.yml) and the daily dependency
+# audit (security.yml).
 # 1. Releases (BUILD-012): GitHub gets the release tags that scripts/make-release.sh pushes to
-#    Forgejo, from Forgejo's `mirror` job once they passed CI there (BUILD-016).
+#    Forgejo, from Forgejo's `mirror` job once its light checks passed there (BUILD-016).
 #    - every version tag (v0.2.0, ...): the job `linux` builds and packages it, the jobs `macos`
 #      and `windows` build and package it on their system (BUILD-010, BUILD-024) while the jobs
-#      `macos-tests` and `windows-tests` test it (tests.yml), and each build job uploads its download as a
-#      workflow artifact; then, only if all of them passed, the job `release` attests all
-#      the files at once and publishes a release page named after the version, with that version's
-#      notes from CHANGELOG.md (the tag must match the version in Cargo.toml), the three
-#      downloads (Linux tarball, macOS arm64 tarball, Windows zip, all unsigned), the zip of the
-#      user guide (DEV-020), the guide as a PDF (BUILD-023) and the interactive keymap as one
-#      HTML file (BUILD-047), the user guide as a website (BUILD-050; Pages serves it, BUILD-051), the two packages of the web clipper extension (BUILD-048), their .sha256 files and the build attestation. A red macOS or Windows build or test job stops the release; the artifacts of a red run stay
-#      workflow artifacts and are published nowhere.
+#      `linux-tests`, `linux-arm64-tests`, `macos-tests` and `windows-tests` test it (tests.yml), and each build job uploads its download as a
+#      workflow artifact. For now only Linux x86_64 is released (ADR-0095, BUILD-086): when
+#      `linux` and `linux-tests` passed, the job `release` attests the files of `linux` at once and
+#      publishes a release page named after the version, with that version's notes from
+#      CHANGELOG.md (the tag must match the version in Cargo.toml), the Linux tarball, the zip of
+#      the user guide (DEV-020), the guide as a PDF (BUILD-023) and the interactive keymap as one
+#      HTML file (BUILD-047), the user guide as a website (BUILD-050; Pages serves it, BUILD-051),
+#      the two packages of the web clipper extension (BUILD-048), their .sha256 files and the build
+#      attestation. The macOS, Windows and Linux arm64 jobs still run and are red when they fail,
+#      but nothing waits for them and nothing of theirs is published.
 #    - workflow_dispatch: the same builds and attestation without publishing, to try the
-#      workflow (the files are workflow artifacts). It is not a test run for Linux: see below. It is also the
+#      workflow (the files are workflow artifacts). It is also the
 #      weekly rehearsal of the `dist` build on macOS and Windows (BUILD-083): the owner's scheduler starts
 #      it on the trial branch once a week, so no `schedule:` trigger is needed (GitHub would only run one
 #      from the default branch).
@@ -29,15 +31,13 @@
 #    The attestation (BUILD-014) is keyless: GitHub signs it through Sigstore with a short-lived
 #    certificate naming this repository, this workflow and the tag, so there is no key to keep.
 # 2. macOS and Windows (BUILD-005, BUILD-017, BUILD-024): the homelab cannot run those systems, so
-#    the jobs `macos` and `windows` build and package Shale there and the jobs `*-tests` test it. They publish
-#    nothing themselves (the job `release` does), and the downloads are not signed or notarised.
+#    the jobs `macos` and `windows` build and package Shale there and the jobs `*-tests` test it. Their
+#    downloads stay workflow artifacts: they are not released for now (ADR-0095).
 # 3. What is not repeated here (BUILD-012): clippy and `cargo fmt --check` (scripts/land.sh runs
 #    them on every landing, and scripts/cross-check.sh clippy for macOS and Windows, which fails
-#    when a tool it needs is missing, BUILD-004, DEV-015), and the Linux tests (Forgejo's `build`
-#    job ran `cargo test --release --locked` on this very commit, and the tag only reaches GitHub
-#    from Forgejo's `mirror` job after that run was green, BUILD-016). So the `linux` job builds
-#    and packages only, and a run by hand (workflow_dispatch) tests nothing on Linux; it is only
-#    for trying the workflow. The code of the commit is checked by land.sh and Forgejo.
+#    when a tool it needs is missing, BUILD-004, DEV-015). The tests do run again, on every system: this
+#    is the clean second run of a release, and it is not published unless those of Linux x86_64 pass
+#    (ADR-0094, ADR-0095).
 # 4. The Matrix client (CHAT-008, ADR-0045, ADR-0072): it is the add-on `shale-addon-matrix`, a member of the workspace, so every build
 #    and test below has it and the shipped downloads contain its helper (not installed by default).
 name: build
@@ -103,7 +103,17 @@ jobs:
         with:
           toolchain: 1.100.0
 
-      # no fmt, clippy or tests here (BUILD-012): they ran on this commit already, see the header
+      # no fmt, clippy or tests here (BUILD-012): the tests run beside it, in `linux-tests`, see the header
+
+      # BUILD-087: room beside the 16 GB of memory for the largest compiler (the runner is cut off without a word when it runs out)
+      - name: Swap space (Linux)
+        run: sudo sh scripts/runner-swap.sh "$GITHUB_ACTIONS"
+
+      # BUILD-085: the peak memory of the compilers, printed at the end of the job
+      - name: Watch the memory
+        shell: bash
+        run: bash scripts/peak-memory.sh start
+
       - name: Build
         run: cargo build --profile dist --locked
 
@@ -112,7 +122,7 @@ jobs:
         run: |
           set -- target/dist/shale
           for helper in target/dist/shale-source-*; do
-            case $helper in *.toml | *.d | *.sets) continue ;; esac
+            case $helper in *.toml | *.d | *.sets | *.json | *.txt) continue ;; esac
             [ -f "$helper" ] && set -- "$@" "$helper"
           done
           sh scripts/check-linked-libs.sh "$@"
@@ -185,9 +195,15 @@ jobs:
           name: shale-linux-x86_64
           path: release/
 
+      - name: Peak memory of the compilers
+        if: always()
+        shell: bash
+        run: bash scripts/peak-memory.sh report
+
   # Shale on macOS and on Windows (BUILD-017): the jobs `macos` and `windows` build the `dist` program and
   # pack the download; `macos-tests` and `windows-tests` (tests.yml) run the tests side by side with them.
-  # Nothing is published unless all four passed (the job `release`). No cache is restored (FORGE-026).
+  # Nothing waits for these four and nothing of theirs is released for now (ADR-0095): a red one is
+  # red, and no more. No cache is restored (FORGE-026).
   macos:
     permissions:
       contents: read
@@ -202,6 +218,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.100.0
+
+      # BUILD-085: the peak memory of the compilers, printed at the end of the job
+      - name: Watch the memory
+        shell: bash
+        run: bash scripts/peak-memory.sh start
 
       - name: Build
         run: cargo build --profile dist --locked
@@ -234,6 +255,12 @@ jobs:
           test -s dist/Shale.app/Contents/MacOS/shale-source-netbox.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-immich
           test -s dist/Shale.app/Contents/MacOS/shale-source-immich.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-kitchenowl
+          test -s dist/Shale.app/Contents/MacOS/shale-source-kitchenowl.toml
+          test -s dist/Shale.app/Contents/MacOS/shale-source-kitchenowl.i18n/en.ftl
+          test -s dist/Shale.app/Contents/MacOS/shale-source-kitchenowl.i18n/de.ftl
+          test -s dist/Shale.app/Contents/MacOS/shale-source-kitchenowl.icons.json
+          test -s dist/Shale.app/Contents/MacOS/shale-source-kitchenowl.LICENSES.txt
           test -x dist/Shale.app/Contents/MacOS/shale-source-typst
           test -s dist/Shale.app/Contents/MacOS/shale-source-typst.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-drawio
@@ -275,6 +302,12 @@ jobs:
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-netbox.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-immich"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-immich.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-kitchenowl"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-kitchenowl.toml"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-kitchenowl.i18n/en.ftl"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-kitchenowl.i18n/de.ftl"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-kitchenowl.icons.json"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-kitchenowl.LICENSES.txt"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-drawio"
@@ -296,6 +329,11 @@ jobs:
           name: shale-macos-arm64
           path: release/
 
+      - name: Peak memory of the compilers
+        if: always()
+        shell: bash
+        run: bash scripts/peak-memory.sh report
+
   windows:
     permissions:
       contents: read
@@ -310,6 +348,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.100.0
+
+      # BUILD-085: the peak memory of the compilers, printed at the end of the job
+      - name: Watch the memory
+        shell: bash
+        run: bash scripts/peak-memory.sh start
 
       - name: Build
         run: cargo build --profile dist --locked
@@ -345,6 +388,31 @@ jobs:
           name: shale-windows-x86_64
           path: release/
 
+      - name: Peak memory of the compilers
+        if: always()
+        shell: bash
+        run: bash scripts/peak-memory.sh report
+
+  linux-tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: ubuntu-24.04
+      shards: '[1, 2, 3]'
+      total: 3
+      cache: false
+
+  linux-arm64-tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: ubuntu-24.04-arm
+      shards: '[1, 2, 3]'
+      total: 3
+      cache: false
+
   macos-tests:
     permissions:
       contents: read
@@ -365,13 +433,13 @@ jobs:
       total: 4
       cache: false
 
-  # The release (BUILD-014, BUILD-024): one attestation for every file of the three systems, checked
-  # the way a downloader checks it, and on a tag the release page. It runs only when `linux`, `macos`,
-  # `windows` and the tests (`macos-tests`, `windows-tests`) all passed (no `if:` here: a failed, cancelled
-  # or skipped one skips this job), so a red job on any system stops the release. This is the only job
-  # that may write.
+  # The release (BUILD-014, BUILD-086): one attestation for every released file, checked the way a
+  # downloader checks it, and on a tag the release page. For now only Linux x86_64 is released
+  # (ADR-0095), so it needs `linux` and `linux-tests` and no other job (no `if:` here: a failed,
+  # cancelled or skipped one of the two skips this job), and takes the artifact of `linux` alone, so
+  # one of macOS or Windows that is ready early can never slip in. This is the only job that may write.
   release:
-    needs: [linux, macos, windows, macos-tests, windows-tests]
+    needs: [linux, linux-tests]
     permissions:
       contents: write # the release page
       id-token: write # the OIDC token that Sigstore turns into the signing certificate
@@ -384,9 +452,9 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: shale-*-*
+          # by name, never a pattern (BUILD-086)
+          name: shale-linux-x86_64
           path: release/
-          merge-multiple: true
 
       - name: Name the release files
         id: files
@@ -397,8 +465,6 @@ jobs:
           esac
           echo "label=$LABEL" >> "$GITHUB_OUTPUT"
           echo "linux=shale-${LABEL}-linux-x86_64.tar.gz" >> "$GITHUB_OUTPUT"
-          echo "macos=shale-${LABEL}-macos-arm64.dmg" >> "$GITHUB_OUTPUT"
-          echo "windows=shale-${LABEL}-windows-x86_64.zip" >> "$GITHUB_OUTPUT"
           echo "guide=shale-userguide-${LABEL}.zip" >> "$GITHUB_OUTPUT"
           echo "pdf=shale-userguide-${LABEL}.pdf" >> "$GITHUB_OUTPUT"
           echo "keymap=shale-keymap-${LABEL}.html" >> "$GITHUB_OUTPUT"
@@ -407,14 +473,14 @@ jobs:
           echo "extfirefox=shale-web-clipper-${LABEL}-firefox.zip" >> "$GITHUB_OUTPUT"
           ls -l release
 
-      # every file is there and matches its checksum (the files come from other jobs)
+      # every file is there and matches its checksum (the files come from another job)
       - name: Check the files
         env:
-          FILES: ${{ steps.files.outputs.linux }} ${{ steps.files.outputs.macos }} ${{ steps.files.outputs.windows }} ${{ steps.files.outputs.guide }} ${{ steps.files.outputs.pdf }} ${{ steps.files.outputs.keymap }} ${{ steps.files.outputs.guidesite }} ${{ steps.files.outputs.extchromium }} ${{ steps.files.outputs.extfirefox }}
+          FILES: ${{ steps.files.outputs.linux }} ${{ steps.files.outputs.guide }} ${{ steps.files.outputs.pdf }} ${{ steps.files.outputs.keymap }} ${{ steps.files.outputs.guidesite }} ${{ steps.files.outputs.extchromium }} ${{ steps.files.outputs.extfirefox }}
         run: |
           cd release
           for f in $FILES; do test -s "$f" && sha256sum -c "$f.sha256"; done
-          test "$(ls | wc -l)" = 18
+          test "$(ls | wc -l)" = 14
 
       - name: Release notes (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -443,10 +509,6 @@ jobs:
           subject-path: |
             release/${{ steps.files.outputs.linux }}
             release/${{ steps.files.outputs.linux }}.sha256
-            release/${{ steps.files.outputs.macos }}
-            release/${{ steps.files.outputs.macos }}.sha256
-            release/${{ steps.files.outputs.windows }}
-            release/${{ steps.files.outputs.windows }}.sha256
             release/${{ steps.files.outputs.guide }}
             release/${{ steps.files.outputs.guide }}.sha256
             release/${{ steps.files.outputs.pdf }}
@@ -466,8 +528,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET: ${{ steps.files.outputs.linux }}
-          MACOS: ${{ steps.files.outputs.macos }}
-          WINDOWS: ${{ steps.files.outputs.windows }}
           GUIDE: ${{ steps.files.outputs.guide }}
           PDF: ${{ steps.files.outputs.pdf }}
           KEYMAP: ${{ steps.files.outputs.keymap }}
@@ -477,7 +537,7 @@ jobs:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           cp "$BUNDLE" "release/$ASSET.sigstore.json"
-          for f in "$ASSET" "$ASSET.sha256" "$MACOS" "$MACOS.sha256" "$WINDOWS" "$WINDOWS.sha256" "$GUIDE" "$GUIDE.sha256" "$PDF" "$PDF.sha256" "$EXTCHROMIUM" "$EXTCHROMIUM.sha256" "$EXTFIREFOX" "$EXTFIREFOX.sha256" "$KEYMAP" "$KEYMAP.sha256" "$GUIDESITE" "$GUIDESITE.sha256"; do
+          for f in "$ASSET" "$ASSET.sha256" "$GUIDE" "$GUIDE.sha256" "$PDF" "$PDF.sha256" "$EXTCHROMIUM" "$EXTCHROMIUM.sha256" "$EXTFIREFOX" "$EXTFIREFOX.sha256" "$KEYMAP" "$KEYMAP.sha256" "$GUIDESITE" "$GUIDESITE.sha256"; do
             gh attestation verify "release/$f" --bundle "release/$ASSET.sigstore.json" \
               --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" \
               --source-ref "$GITHUB_REF" --deny-self-hosted-runners
@@ -494,8 +554,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET: ${{ steps.files.outputs.linux }}
-          MACOS: ${{ steps.files.outputs.macos }}
-          WINDOWS: ${{ steps.files.outputs.windows }}
           GUIDE: ${{ steps.files.outputs.guide }}
           PDF: ${{ steps.files.outputs.pdf }}
           KEYMAP: ${{ steps.files.outputs.keymap }}
@@ -506,13 +564,12 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           {
             printf '\n## Downloads\n\n'
-            printf -- '- Linux (x86_64): `%s`\n- macOS (Apple silicon, arm64): `%s`\n- Windows (x86_64): `%s`\n\n' "$ASSET" "$MACOS" "$WINDOWS"
-            printf '## Unsigned builds\n\n'
-            printf 'The macOS and Windows downloads are not notarised or signed with a developer certificate, so the system warns before the first start. macOS: open the dmg and drag Shale to Applications; the app is only signed ad hoc, so Gatekeeper says it is from an unidentified developer. Right-click Shale in Applications and choose Open (once), or choose Open Anyway in System Settings, Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Shale.app`. The Keychain may ask for access again after an update, because the ad-hoc signature changes. Windows (SmartScreen) shows "Windows protected your PC": choose More info, then Run anyway.\n\n'
+            printf -- '- Linux (x86_64): `%s`\n\n' "$ASSET"
+            printf 'There are no downloads for macOS and Windows in this release.\n\n'
             printf '## Checking the download\n\n'
-            printf 'Against damage, with the file and its .sha256 file in one folder. Linux: `sha256sum -c %s.sha256`. macOS: `shasum -a 256 -c %s.sha256`. Windows: `certutil -hashfile %s SHA256` (or PowerShell `Get-FileHash %s`) and compare the hash with the one in `%s.sha256`. The user guide files `%s` and `%s` are checked like the Linux file.\n\n' "$ASSET" "$MACOS" "$WINDOWS" "$WINDOWS" "$WINDOWS" "$GUIDE" "$PDF"
+            printf 'Against damage, with the file and its .sha256 file in one folder: `sha256sum -c %s.sha256`. The user guide files `%s` and `%s` are checked the same way.\n\n' "$ASSET" "$GUIDE" "$PDF"
             printf 'That it was built from the tag `%s` by this repository'"'"'s release workflow on GitHub (needs the GitHub CLI; add `--bundle %s.sigstore.json` to use the attestation file from this page):\n\n' "$GITHUB_REF_NAME" "$ASSET"
-            printf '```sh\ngh attestation verify %s --repo %s --signer-workflow %s/.github/workflows/build.yml --source-ref %s\n```\nThe same file attests the macOS file `%s`, the Windows file `%s`, the user guide zip `%s` and its PDF `%s`.\n' "$ASSET" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" "$GITHUB_REF" "$MACOS" "$WINDOWS" "$GUIDE" "$PDF"
+            printf '```sh\ngh attestation verify %s --repo %s --signer-workflow %s/.github/workflows/build.yml --source-ref %s\n```\nThe same file attests the user guide zip `%s` and its PDF `%s`.\n' "$ASSET" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GUIDE" "$PDF"
             printf '\n## Keymap\n\n`%s` is the keyboard with every shortcut as one web page that works offline (open it in a browser); it is checked and attested like the other files. The same page is online at https://rabalyn.github.io/shale/.\n' "$KEYMAP"
             printf '\n## User guide online\n\n`%s` is the user guide as a website, built by Shale'"'"'s own site export (checked and attested like the other files); unpack it into a folder of a web server to read the guide offline or on your own server. The guide of every version is online at https://rabalyn.github.io/shale/guide/ (the newest at https://rabalyn.github.io/shale/guide/latest/).\n' "$GUIDESITE"
             printf '\n## Web clipper extension\n\n`%s` (Chromium-based browsers) and `%s` (Firefox) are the packages of the browser extension that saves web pages into your vault. They are checked and attested like the other files; a store signs what it publishes, so install the extension from its store page once it is listed, and see the user guide note "Web clipper".\n' "$EXTCHROMIUM" "$EXTFIREFOX"
@@ -573,6 +630,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # BUILD-085: the peak memory of the compilers, printed at the end of the job
+      - name: Watch the memory
+        continue-on-error: true
+        shell: bash
+        run: bash scripts/peak-memory.sh start
+
       - name: Libraries for the window (Linux)
         if: matrix.system == 'linux-x86_64'
         continue-on-error: true
@@ -617,6 +680,12 @@ jobs:
           path: |
             bench-out/shale-bench-*.json
             bench-out/shale-flamegraphs-*.tar.gz
+
+      - name: Peak memory of the compilers
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: bash scripts/peak-memory.sh report
 
   # The only job that writes to the release for the benchmarks (FORGE-026): it checks out nothing and
   # runs no project code, only downloads what the `bench` jobs kept and attaches the files whose names

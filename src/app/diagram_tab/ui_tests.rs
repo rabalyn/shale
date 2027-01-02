@@ -6,6 +6,7 @@ use super::tab::Out;
 use super::tab_tests::{boxed, page_of, script_with};
 use crate::app::{Action, Options, ShaleApp, View};
 use crate::extension::app::testkit::with_manifest;
+use crate::extension::diagram::service::WorkerThreads;
 use crate::extension::diagram::testkit::{make, Plan, Script, Seen, ADDON};
 use crate::extension::diagram::Diagrams;
 use crate::extension::engine::call::MakeLauncher;
@@ -20,8 +21,26 @@ use test_dir::TestDir;
 
 const FORMAT: &str = "\n[[file_formats]]\nid = \"boxes\"\nname = \"Boxes\"\nkind = \"diagram\"\nsuffixes = [\".boxes\", \".boxes.png\"]\nexternal_name = \"Boxes Pro\"\nlimits = { max_bytes = 1048576, max_pages = 10, max_items = 100 }\n";
 
+/// Waits for the workers of a window's diagrams and then removes `then`. It is a field of [`W`] below `app`, so the app is
+/// gone when this drops, and above the folders, which a worker still writes into while it ends. Only for windows whose helpers answer everything.
+pub(super) struct Ended {
+    threads: WorkerThreads,
+    pub wait: bool,
+    pub then: Option<TestDir>,
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        if !self.wait || std::thread::panicking() {
+            return;
+        }
+        self.threads.stop();
+    }
+}
+
 pub(super) struct W {
     pub app: ShaleApp,
+    pub ended: Ended,
     pub hl: Headless,
     pub seen: Arc<Seen>,
     pub plan: Arc<Plan>,
@@ -52,10 +71,12 @@ pub(super) fn window_with(tag: &str, vault: TestDir, over: Option<&Path>, on: bo
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(folder), view: None, keys: None }, false);
     app.addons_app = f.app;
     app.cfg.enabled_addons = if on { vec![addon.to_string()] } else { Vec::new() };
-    app.diagram_tabs.use_diagrams(Diagrams::new(f.dir.join("diagrams"), launch, Arc::new(|| {})));
+    let diagrams = Diagrams::new(f.dir.join("diagrams"), launch, Arc::new(|| {}));
+    let ended = Ended { threads: diagrams.worker_threads(), wait: false, then: None };
+    app.diagram_tabs.use_diagrams(diagrams);
     let mut hl = Headless::new();
     hl.frames(&mut app, 3);
-    W { app, hl, seen: Arc::default(), plan: Plan::new(&[]), vault, _fixture: f.dir }
+    W { app, ended, hl, seen: Arc::default(), plan: Plan::new(&[]), vault, _fixture: f.dir }
 }
 
 impl W {

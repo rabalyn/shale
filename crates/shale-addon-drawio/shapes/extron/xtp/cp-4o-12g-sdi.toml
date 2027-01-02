@@ -1,0 +1,68 @@
+format = 1
+name = "XTP CP 4o 12G-SDI"
+title = "XTP matrix output board"
+description = "Four SDI outputs with analog stereo audio."
+role = "board"
+way = "between"
+keywords = ["xtp", "board", "sdi"]
+source = "XTP II systems brochure rev. G6 (article number, connectors)"
+fits = "xtp-ii-output-board"
+
+[[variants]]
+article = "70-1172-01"
+
+[[ports]]
+id = "sdi-out-1"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI out 1"
+
+[[ports]]
+id = "sdi-out-2"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI out 2"
+
+[[ports]]
+id = "sdi-out-3"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI out 3"
+
+[[ports]]
+id = "sdi-out-4"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI out 4"
+
+[[ports]]
+id = "audio-out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 1"
+
+[[ports]]
+id = "audio-out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 2"
+
+[[ports]]
+id = "audio-out-3"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 3"
+
+[[ports]]
+id = "audio-out-4"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 4"

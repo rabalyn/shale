@@ -69,12 +69,12 @@ pub fn invoke(host: &Host) -> Value {
 
 /// [`invoke`] with params.
 pub fn invoke_with(host: &Host, params: Value) -> Value {
-    host.request(methods::INVOKE, params).wait(Duration::from_secs(60)).expect("an answer in time").expect("an answer that is not an error")
+    host.request(methods::INVOKE, params).wait(test_dir::HANG_GUARD).expect("an answer in time").expect("an answer that is not an error")
 }
 
 /// The next answer the host gave the extension.
 pub fn answer(rx: &Receiver<Message>) -> Result<Value, RpcError> {
-    match rx.recv_timeout(Duration::from_secs(60)).expect("an answer to the extension's request") {
+    match rx.recv_timeout(test_dir::HANG_GUARD).expect("an answer to the extension's request") {
         Message::Response(r) => r.outcome,
         other => panic!("not an answer: {other:?}"),
     }

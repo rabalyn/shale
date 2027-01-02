@@ -11,7 +11,7 @@ use crate::picker::ListKeys;
 use crate::theme;
 use eframe::egui::{self, Context, Key};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A key of the bibliography with what the list shows of it (authors, year, title).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,12 +50,21 @@ pub enum Ask {
     },
 }
 
-/// The dialog: the question, the note it is for and the selection (bytes) the button was pressed on.
+/// The dialog: the question, the note it is for, its text then and the selection (bytes of it) the button was pressed on.
 #[derive(Clone, Debug)]
 pub struct Dialog {
     pub rel: PathBuf,
+    pub text: String,
     pub at: Range<usize>,
     pub ask: Ask,
+    /// why the last answer changed nothing (EDIT-506): the dialog stays open
+    pub error: Option<String>,
+}
+
+impl Dialog {
+    pub fn new(rel: &Path, text: &str, at: Range<usize>, ask: Ask) -> Dialog {
+        Dialog { rel: rel.to_path_buf(), text: text.to_string(), at, ask, error: None }
+    }
 }
 
 /// What the dialog says after a frame.
@@ -99,53 +108,58 @@ fn matching<'a>(rows: impl Iterator<Item = (usize, String)> + 'a, query: &str) -
 pub fn show(ctx: &Context, d: &mut Dialog, keymap: &Keymap) -> Outcome {
     let mut out = Outcome::Keep;
     let title = d.ask.title();
-    let resp = crate::dialog::Dialog::new(("thesis-bar", title), title).width(520.0).show(ctx, |ui| match &mut d.ask {
-        Ask::Cite { rows, query, sel } => {
-            let field = ui.add(egui::TextEdit::singleline(query).hint_text("Filter: key, author, year, title…").desired_width(f32::INFINITY));
-            field.request_focus();
-            let shown = matching(rows.iter().enumerate().map(|(i, r)| (i, format!("{} {}", r.key, r.text))), query);
-            let pick = list(ui, keymap, &shown, sel, |i| format!("{}  ·  {}", rows[i].key, rows[i].text), if rows.is_empty() { "The bibliography has no entries." } else { "No key matches." });
-            out = match pick.row {
-                Some(i) => Outcome::Apply(Op::Cite { key: rows[i].key.clone() }),
-                None if pick.esc => Outcome::Close,
-                None => Outcome::Keep,
-            };
+    let resp = crate::dialog::Dialog::new(("thesis-bar", title), title).width(520.0).show(ctx, |ui| {
+        if let Some(why) = &d.error {
+            theme::problem(ui, why.as_str());
         }
-        Ask::Reference { rows, query, sel, number_only } => {
-            let field = ui.add(egui::TextEdit::singleline(query).hint_text("Filter: figure, table, equation, section, caption…").desired_width(f32::INFINITY));
-            field.request_focus();
-            crate::clickable::pointer(ui.checkbox(number_only, "Number only: [-@fig:x]")).on_hover_text("Writes the number without its word, as in “see Figure @fig:x” written “see Figure [-@fig:x]”");
-            let shown = matching(rows.iter().enumerate().map(|(i, r)| (i, format!("{} {}:{}", r.text, r.kind.prefix(), r.id))), query);
-            let empty = if rows.is_empty() { "The document has no labels yet. Give a figure, table, equation or heading one with the Label button." } else { "No label matches." };
-            let pick = list(ui, keymap, &shown, sel, |i| format!("{}  ·  {}:{}", rows[i].text, rows[i].kind.prefix(), rows[i].id), empty);
-            out = match pick.row {
-                Some(i) => Outcome::Apply(Op::Reference { kind: rows[i].kind, id: rows[i].id.clone(), number_only: *number_only }),
-                None if pick.esc => Outcome::Close,
-                None => Outcome::Keep,
-            };
-        }
-        Ask::Label { kind, id, used } => {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(format!("{{#{}:", kind.prefix())).monospace());
-                let field = ui.add(egui::TextEdit::singleline(id).desired_width(260.0));
+        match &mut d.ask {
+            Ask::Cite { rows, query, sel } => {
+                let field = ui.add(egui::TextEdit::singleline(query).hint_text("Filter: key, author, year, title…").desired_width(f32::INFINITY));
                 field.request_focus();
-                ui.label(egui::RichText::new("}").monospace());
-            });
-            let problem = (!id.is_empty()).then(|| edit::check_id(id, &|i| used.iter().any(|u| u == i), *kind)).flatten();
-            match &problem {
-                Some(p) => theme::problem(ui, p.as_str()),
-                None => theme::hint(ui, "The id of the label: letters, digits, _ - . and :. A reference to it is written @fig:id."),
-            };
-            let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-            let ready = !id.is_empty() && problem.is_none();
-            ui.horizontal(|ui| {
-                if (ui.add_enabled(ready, egui::Button::new("Label")).clicked() || (enter && ready)) && ready {
-                    out = Outcome::Apply(Op::Label { kind: *kind, id: id.clone() });
-                }
-                if ui.button("Cancel").clicked() {
-                    out = Outcome::Close;
-                }
-            });
+                let shown = matching(rows.iter().enumerate().map(|(i, r)| (i, format!("{} {}", r.key, r.text))), query);
+                let pick = list(ui, keymap, &shown, sel, |i| format!("{}  ·  {}", rows[i].key, rows[i].text), if rows.is_empty() { "The bibliography has no entries." } else { "No key matches." });
+                out = match pick.row {
+                    Some(i) => Outcome::Apply(Op::Cite { key: rows[i].key.clone() }),
+                    None if pick.esc => Outcome::Close,
+                    None => Outcome::Keep,
+                };
+            }
+            Ask::Reference { rows, query, sel, number_only } => {
+                let field = ui.add(egui::TextEdit::singleline(query).hint_text("Filter: figure, table, equation, section, caption…").desired_width(f32::INFINITY));
+                field.request_focus();
+                crate::clickable::pointer(ui.checkbox(number_only, "Number only: [-@fig:x]")).on_hover_text("Writes the number without its word, as in “see Figure @fig:x” written “see Figure [-@fig:x]”");
+                let shown = matching(rows.iter().enumerate().map(|(i, r)| (i, format!("{} {}:{}", r.text, r.kind.prefix(), r.id))), query);
+                let empty = if rows.is_empty() { "The document has no labels yet. Give a figure, table, equation or heading one with the Label button." } else { "No label matches." };
+                let pick = list(ui, keymap, &shown, sel, |i| format!("{}  ·  {}:{}", rows[i].text, rows[i].kind.prefix(), rows[i].id), empty);
+                out = match pick.row {
+                    Some(i) => Outcome::Apply(Op::Reference { kind: rows[i].kind, id: rows[i].id.clone(), number_only: *number_only }),
+                    None if pick.esc => Outcome::Close,
+                    None => Outcome::Keep,
+                };
+            }
+            Ask::Label { kind, id, used } => {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(format!("{{#{}:", kind.prefix())).monospace());
+                    let field = ui.add(egui::TextEdit::singleline(id).desired_width(260.0));
+                    field.request_focus();
+                    ui.label(egui::RichText::new("}").monospace());
+                });
+                let problem = (!id.is_empty()).then(|| edit::check_id(id, &|i| used.iter().any(|u| u == i), *kind)).flatten();
+                match &problem {
+                    Some(p) => theme::problem(ui, p.as_str()),
+                    None => theme::hint(ui, "The id of the label: letters, digits, _ - . and :. A reference to it is written @fig:id."),
+                };
+                let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                let ready = !id.is_empty() && problem.is_none();
+                ui.horizontal(|ui| {
+                    if (ui.add_enabled(ready, egui::Button::new("Label")).clicked() || (enter && ready)) && ready {
+                        out = Outcome::Apply(Op::Label { kind: *kind, id: id.clone() });
+                    }
+                    if ui.button("Cancel").clicked() {
+                        out = Outcome::Close;
+                    }
+                });
+            }
         }
     });
     if resp.should_close() && matches!(out, Outcome::Keep) {
@@ -181,6 +195,6 @@ fn list(ui: &mut egui::Ui, keymap: &Keymap, shown: &[usize], sel: &mut usize, te
             }
         }
     });
-    crate::theme::prose(ui, egui::RichText::new(ListKeys::hint(keymap)).small().color(theme::palette().muted));
+    crate::theme::prose(ui, egui::RichText::new(ListKeys::hint(keymap)).color(theme::palette().muted));
     Pick { row: pick, esc: keys.esc }
 }

@@ -292,7 +292,7 @@ pub fn new_note(h: &Head, title: &str, events: &[&EventItem], msgs: &[Msg], nav:
     transcript::sort(&mut sorted);
     // what Shale wrote of each message is in the check line (OWN-003); a deleted message has no value
     let line = sorted.iter().filter(|m| m.body != render::DELETED).map(|m| Entry::new(m.anchor.clone(), crate::own::canon::value(&owned::hashed(m)))).collect();
-    let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, nav, line, foreign: None };
+    let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, own: vec![], nav, line, foreign: None };
     refresh(&transcript::render(&doc, h.day.is_none()))
 }
 

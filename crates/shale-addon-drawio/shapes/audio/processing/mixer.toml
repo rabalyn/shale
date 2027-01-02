@@ -1,0 +1,91 @@
+format = 1
+name = "Mixer"
+description = "Mixes microphones and line sources."
+role = "audio-processor"
+keywords = ["desk", "console"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 1"
+
+[[ports]]
+id = "in-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 2"
+
+[[ports]]
+id = "in-3"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 3"
+
+[[ports]]
+id = "in-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 4"
+
+[[ports]]
+id = "in-5"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 5"
+
+[[ports]]
+id = "in-6"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 6"
+
+[[ports]]
+id = "in-7"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 7"
+
+[[ports]]
+id = "in-8"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 8"
+
+[[ports]]
+id = "out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Main out 1"
+
+[[ports]]
+id = "out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Main out 2"
+
+[[ports]]
+id = "usb"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB (to computer)"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

@@ -92,7 +92,7 @@ impl ShaleApp {
                     if !mine.enabled {
                         return Err(format!("{} is off for this vault: switch it on in Settings → Add-ons → Publishing", decl.name));
                     }
-                    let vault = Vault::open(&job_root).map_err(|e| format!("could not open {}: {e}", job_root.display()))?;
+                    let vault = Vault::open_existing(&job_root).map_err(|e| format!("could not open {}: {e}", job_root.display()))?;
                     let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
                     let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None }, &mut HashCache::default())?;
                     Ok((built, mine))
@@ -207,7 +207,9 @@ impl ShaleApp {
                     waiting = true;
                     checks.push((key, job));
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.addons_app.sinks.checked.insert(key, Finished { at: now_hhmm(), dry_run: false, result: Err("the check stopped unexpectedly".into()) });
+                }
             }
         }
         self.addons_app.sinks.checking = checks;

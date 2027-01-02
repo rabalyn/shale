@@ -12,7 +12,9 @@ use super::own_merge;
 use super::people_merge::{self, Outcome};
 use super::people_step::{Change, People};
 use crate::git::incoming::Saved;
-use crate::git::{self, commit, ensure_idle, guard, held_moves, history, holding, identity, interrupted, known, lfs, literal_exclude, names, own_server, purge, rev, same_name, staged, taken_in, Git, Options, TreeGuard, TreeLock, REMOTE};
+use crate::git::{
+    self, commit, ensure_idle, guard, held_moves, history, holding, identity, interrupted, known, lfs, literal_exclude, names, own_server, purge, rev, same_name, staged, taken_in, transfer, Git, Options, TreeGuard, TreeLock, REMOTE,
+};
 use crate::people::waiting::store;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -98,6 +100,10 @@ pub struct Report {
     pub head_before: Option<String>,
     /// The commit `HEAD` names at the end of a sync that worked.
     pub head_after: Option<String>,
+    /// The drives or shares inside the vault that are away, for which this sync did nothing (SYNC-264).
+    pub away: Vec<PathBuf>,
+    /// Why the drives of the vault were not noted; the sync itself went well (SYNC-264).
+    pub drives_problem: Option<String>,
 }
 
 /// What a sync did to the files of the vault (PERF-086).
@@ -185,9 +191,10 @@ impl Report {
 }
 
 impl Report {
-    /// What the summary says about the trail of private notes.
+    /// What the summary says about the drives of the vault and the trail of private notes.
     fn trail_words(&self) -> Vec<String> {
         let mut said = vec![];
+        said.extend(self.drives_problem.clone());
         if let Some(why) = &self.trail_problem {
             said.push(format!("the list of private notes was not written ({why})"));
         }
@@ -235,6 +242,7 @@ pub fn sync_report(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> 
     match cycle(git, vault, opts, tree, &mut report) {
         Ok(()) => {
             prove_untouched(git, vault, &mut report);
+            note_drives(git, vault, &mut report);
             Ok(report)
         }
         Err(error) => Err(SyncFailure { error, report: Box::new(report) }),
@@ -261,6 +269,11 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     }
     if !known::is_trusted(vault) {
         return Err("The vault's git repository is not trusted: nothing was synced (Settings → Add-ons → Sync asks about it)".into());
+    }
+    // SYNC-264: before anything is written or committed: a drive inside the vault that is away is no deletion
+    report.away = git::drives::away(vault)?;
+    if let Some(why) = git::drives::refusal(vault, &report.away) {
+        return Err(why);
     }
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     // SYNC-126: the lock of the vault's git folder, so a second computer that syncs the same shared folder waits for this sync
@@ -307,7 +320,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     // CHAT-449, SEC-033: the tip this device last finished taking in, which a try that failed after its fetch must not lose (a note in the git folder)
     let mut before = taken_in::before(git, vault, &branch, current.as_deref())?;
     for attempt in 0..3 {
-        tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", "--prune", REMOTE]))?;
+        tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| transfer::fetch(git, vault))?;
         if attempt == 0 {
             branch = align_branch(git, vault, &branch)?;
         }
@@ -323,7 +336,9 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
             if local.as_deref() != Some(theirs.as_str()) {
                 // SYNC-238: before anything commits or writes a file
                 stop_at_kept_files(git, vault, Heads { local: local.as_deref(), theirs: &theirs }, report)?;
-                commit_clashes(git, vault, opts, tree, &ident, &held, Heads { local: local.as_deref(), theirs: &theirs })?;
+                if commit_clashes(git, vault, opts, tree, &ident, &held, Heads { local: local.as_deref(), theirs: &theirs })? {
+                    note_drives(git, vault, report);
+                }
                 let local = rev(git, vault, "HEAD")?;
                 tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, report))?;
                 // another machine may have set LFS up (SYNC-019)
@@ -372,7 +387,7 @@ fn push_checked(git: &Git, vault: &Path, opts: &Options, (branch, tracked): (&st
     }
     let spec = format!("{tip}:refs/heads/{branch}");
     // SYNC-012: never forced
-    let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| git.run(vault, args!["push", "--quiet", REMOTE, spec]))?;
+    let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| transfer::push(git, vault, &[], spec.as_ref()))?;
     if push.ok {
         report.pushed = true;
         // (a push of a commit by its name does not set the branch to follow the remote's by itself)
@@ -453,6 +468,7 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     }
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
+    git::drives::check_staged(git, vault)?;
     // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
     if has_remote && report.own_server != own_server::Standing::On {
         let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
@@ -469,8 +485,17 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
         let msg = opts.message(&format!("Sync from {}: {} file(s)", opts.host, report.committed), history::Reason::Sync);
         commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     }
+    // SYNC-264: noted as soon as it is committed, so that a sync that fails later (a push, a merge) leaves a new drive known
+    if report.committed > 0 || !git::drives::noted(vault) {
+        note_drives(git, vault, report);
+    }
     drop(commit_local);
     Ok((held, has_remote))
+}
+
+/// SYNC-264: note which folders are drives of their own. A failure is said and never stops the sync.
+fn note_drives(git: &Git, vault: &Path, report: &mut Report) {
+    report.drives_problem = git::drives::note(git, vault).err();
 }
 
 /// SYNC-220: the trail of private notes, before the commit that takes it along. It never stops the
@@ -506,11 +531,11 @@ fn note_left(vault: &Path, adopted: &purge::Adopted) -> String {
 }
 
 /// A held file (CHAT-443) that the remote changed too is committed now: a merge never overwrites an uncommitted file,
-/// and the file must not be lost or turned into a conflict copy later. Nothing else of the holding window ends.
-fn commit_clashes(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident: &[String], held: &[PathBuf], heads: Heads) -> Result<(), String> {
+/// and the file must not be lost or turned into a conflict copy later. Nothing else of the holding window ends. True: it committed.
+pub(super) fn commit_clashes(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident: &[String], held: &[PathBuf], heads: Heads) -> Result<bool, String> {
     let Heads { local, theirs } = heads;
     if held.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let changed = match local {
         Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, theirs])?,
@@ -521,20 +546,24 @@ fn commit_clashes(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, iden
     let pair_names = same_name::head_pair_names(git, vault)?;
     let clash: Vec<&PathBuf> = held.iter().filter(|p| changed.contains(p) && !pair_names.contains(p)).collect();
     if clash.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let specs: Vec<OsString> = clash.iter().map(|p| names::literal(p)).collect();
     // held over the keep and the add that replaces what is staged
     let held_tree = tree.hold();
     staged::keep(&held_tree, git, vault, &[&specs])?;
-    let mut add: Vec<OsString> = ["add", "-A", "--"].iter().map(OsString::from).collect();
-    add.extend(specs);
-    let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
-    git.ok(vault, &add)?;
+    let with = |first: &[&'static str]| -> Vec<OsString> { first.iter().map(OsString::from).chain(specs.iter().cloned()).collect() };
+    let (add, reset) = (with(&["add", "-A", "--"]), with(&["reset", "--quiet", "--"]));
+    git.ok(vault, &add.iter().map(OsString::as_os_str).collect::<Vec<_>>())?;
+    // SYNC-264: a drive that went since the first look is no deletion here either, and nothing of the held files stays staged for the next commit
+    if let Err(why) = git::drives::check_staged(git, vault) {
+        git.ok(vault, &reset.iter().map(OsString::as_os_str).collect::<Vec<_>>())?;
+        return Err(why);
+    }
     drop(held_tree);
     let msg = opts.message(&format!("Sync from {}: {} held file(s) the remote changed too", opts.host, clash.len()), history::Reason::Sync);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
-    Ok(())
+    Ok(true)
 }
 
 /// A file that stays here (SYNC-236, SYNC-237) and that the other side changed too is never overwritten, never sent and never turned into a copy: the sync
@@ -578,8 +607,11 @@ fn known_to_the_push_address(git: &Git, vault: &Path, branch: &str, tracked: Opt
         return Ok(tracked);
     }
     let [address] = pushed.lines().collect::<Vec<_>>()[..] else { return Ok(None) };
-    let listed = git.ok(vault, args!["ls-remote", address, format!("refs/heads/{branch}")])?.text();
-    match listed.split_whitespace().next() {
+    let listed = transfer::ls_remote(git, vault, Some(address), &[], args![format!("refs/heads/{branch}")])?;
+    if !listed.ok {
+        return Err(format!("git ls-remote: {}", listed.stderr));
+    }
+    match listed.text().split_whitespace().next() {
         Some(id) => rev(git, vault, &format!("{id}^{{commit}}")),
         None => Ok(None),
     }
@@ -591,7 +623,7 @@ fn align_branch(git: &Git, vault: &Path, branch: &str) -> Result<String, String>
     if rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?.is_some() {
         return Ok(branch.to_string());
     }
-    let o = git.run(vault, args!["ls-remote", "--symref", REMOTE, "HEAD"])?;
+    let o = transfer::ls_remote(git, vault, None, args!["--symref"], args!["HEAD"])?;
     let theirs = o.text().lines().find_map(|l| l.strip_prefix("ref: refs/heads/").and_then(|r| r.split('\t').next()).map(str::to_string));
     let Some(theirs) = theirs.filter(|t| t != branch) else { return Ok(branch.to_string()) };
     if rev(git, vault, &format!("refs/remotes/{REMOTE}/{theirs}"))?.is_none() || rev(git, vault, &format!("refs/heads/{theirs}"))?.is_some() {
@@ -607,9 +639,9 @@ fn align_branch(git: &Git, vault: &Path, branch: &str) -> Result<String, String>
 
 /// The two sides of an integration: our commit (None: no commits yet) and the remote's.
 #[derive(Clone, Copy)]
-struct Heads<'a> {
-    local: Option<&'a str>,
-    theirs: &'a str,
+pub(super) struct Heads<'a> {
+    pub(super) local: Option<&'a str>,
+    pub(super) theirs: &'a str,
 }
 
 /// Bring the remote commit `theirs` into HEAD: fast-forward or merge, conflicts as copies.

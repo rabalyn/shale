@@ -1,0 +1,68 @@
+format = 1
+name = "DTP3 T 301"
+title = "DTP3 transmitter for HDMI and USB 2.0"
+description = "Sends HDMI, USB, audio and RS-232 over one twisted-pair cable."
+role = "transmitter"
+keywords = ["dtp3", "transmitter"]
+source = "Specifications DTP3 T 301, 6559-D11; DTP3 T 301 brochure rev. A2 (article number, rear view)"
+body = "box"
+
+[[variants]]
+article = "60-1773-52"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in"
+
+[[ports]]
+id = "audio-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in"
+
+[[ports]]
+id = "usb-host"
+kind = "usb"
+dir = "in"
+side = "left"
+label = "USB host (type B)"
+
+[[ports]]
+id = "tp-out"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP3 out"
+protocol = "DTP3"
+
+[[ports]]
+id = "hdmi-loop"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out"
+
+[[ports]]
+id = "rs232-over-tp"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 over TP"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

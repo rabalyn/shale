@@ -47,10 +47,16 @@ pub struct TextTab {
 }
 
 impl TextTab {
+    /// Is `loaded` a read of the file that this tab has not taken in yet?
+    fn is_news(&self, loaded: &Arc<Loaded>) -> bool {
+        !self.loaded.as_ref().is_some_and(|l| Arc::ptr_eq(l, loaded))
+    }
+
     /// Take in a new read of the file: a buffer without unsaved edits becomes what is on disk now (an outside change is handled
-    /// as a note's: reloaded, or a conflict at the save when there are edits, EDIT-315).
+    /// as a note's: reloaded, or a conflict at the save when there are edits, EDIT-315). The caller holds on to a buffer that is the only copy of its text
+    /// ([`ShaleApp::hold_on_to_only_copy`]).
     fn sync(&mut self, abs: &Path, loaded: &Arc<Loaded>) {
-        if self.loaded.as_ref().is_some_and(|l| Arc::ptr_eq(l, loaded)) {
+        if !self.is_news(loaded) {
             return;
         }
         self.loaded = Some(loaded.clone());
@@ -69,11 +75,32 @@ impl TextTab {
         self.take_disk_dropping_edits(abs);
     }
 
+    /// [`TextTab::take_disk`] after a write of Shale's own: what the buffer reads then is not another program's version.
+    pub(crate) fn take_own_write(&mut self, abs: &Path) {
+        let outside = self.holds_outside();
+        self.take_disk(abs);
+        self.set_outside(outside);
+    }
+
+    fn holds_outside(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.outside)
+    }
+
+    fn set_outside(&mut self, outside: bool) {
+        if let Some(d) = &mut self.doc {
+            d.outside = outside;
+        }
+    }
+
     /// [`TextTab::take_disk`] for a caller that has put the unsaved edits somewhere else: the conflict copy of a save was written.
     pub(crate) fn take_disk_dropping_edits(&mut self, abs: &Path) {
         match TextDoc::open(abs, self.remembered, self.chosen_for) {
             Ok(fresh) if self.doc.as_ref().is_some_and(|d| d.base == fresh.base) => {}
-            Ok(fresh) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (Some(fresh), None, None, Cache::default(), Cache::default(), None),
+            Ok(mut fresh) => {
+                // another version than the buffer had: the next save keeps it first (DATA-047)
+                fresh.outside = self.doc.is_some();
+                (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (Some(fresh), None, None, Cache::default(), Cache::default(), None);
+            }
             Err(why) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (None, Some(why), None, Cache::default(), Cache::default(), None),
         }
     }
@@ -81,10 +108,13 @@ impl TextTab {
     /// Read the file again in the character set `set` (`None`: the detector's); unsaved edits are dropped (the menu offers it only
     /// without any).
     pub(super) fn reopen(&mut self, abs: &Path, set: Option<Charset>) {
+        // (a version still to be kept stays one in every character set)
+        let outside = self.holds_outside();
         self.remembered = set;
         self.chosen_for = set.and_then(|_| super::edit::read_bytes(abs).ok()).map(|bytes| Stamp::of_bytes(&bytes));
         self.doc = None;
         self.take_disk(abs);
+        self.set_outside(outside);
     }
 }
 
@@ -165,7 +195,7 @@ fn charset_menu(ui: &mut Ui, tab: &TextTab) -> Option<Act> {
         None => ("Encoding".to_string(), false),
     };
     let mut act = None;
-    ui.menu_button(RichText::new(label).small(), |ui| {
+    ui.menu_button(RichText::new(label), |ui| {
         let choices = std::iter::once((None, "Detect the encoding".to_string())).chain(crate::encoding::ALL.into_iter().map(|set| (Some(set), format!("Reopen as {}", set.name()))));
         for (set, label) in choices {
             if ui.add_enabled(!dirty, egui::Button::new(label)).on_disabled_hover_text("Save or undo the edits first").clicked() {
@@ -192,7 +222,7 @@ fn status_row(ui: &mut Ui, tab: &TextTab, loaded: &Loaded) -> (bool, Option<Act>
             (Loaded::NotText, None) => "This is not a text file".to_string(),
             (Loaded::Unreadable(why), None) => format!("This file cannot be read: {why}"),
         };
-        ui.label(RichText::new(words).small().color(theme::palette().muted));
+        ui.label(RichText::new(words).color(theme::palette().muted));
         if tab.doc.is_some() || tab.why.is_some() {
             act = charset_menu(ui, tab);
         }
@@ -207,7 +237,7 @@ fn status_row(ui: &mut Ui, tab: &TextTab, loaded: &Loaded) -> (bool, Option<Act>
 fn question(ui: &mut Ui, words: String, buttons: [String; 2]) -> Option<usize> {
     let mut answer = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(words).small().color(theme::palette().muted));
+        ui.label(RichText::new(words).color(theme::palette().muted));
         for (i, label) in buttons.into_iter().enumerate() {
             if ui.small_button(label).clicked() {
                 answer = Some(i);
@@ -249,7 +279,7 @@ fn encoding_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
 fn unused_bar(ui: &mut Ui, remembered: Charset, found: Charset) -> Option<Act> {
     let names = [("remembered", remembered.name()), ("found", found.name())];
     // the words are long: they wrap on lines of their own, so the buttons are never pushed out of the window
-    ui.add(egui::Label::new(RichText::new(tr_args("text-charset-unused", &names)).small().color(theme::palette().muted)).wrap());
+    ui.add(egui::Label::new(RichText::new(tr_args("text-charset-unused", &names)).color(theme::palette().muted)).wrap());
     let mut act = None;
     ui.horizontal_wrapped(|ui| {
         if ui.small_button(tr_args("text-charset-unused-keep", &names[1..])).clicked() {
@@ -481,6 +511,16 @@ impl crate::app::ShaleApp {
         }
     }
 
+    /// Take a read of the open text file `rel` in ([`TextTab::sync`]), after a buffer that is the only copy of its text is held (DATA-044).
+    pub(super) fn take_in_read(&mut self, rel: &Path, abs: &Path, loaded: &Arc<Loaded>) {
+        if self.text_tabs.get(rel).is_some_and(|t| t.is_news(loaded)) {
+            self.hold_on_to_only_copy(rel);
+        }
+        if let Some(tab) = self.text_tabs.get_mut(rel) {
+            tab.sync(abs, loaded);
+        }
+    }
+
     /// The tab of the text file `rel`: its lines, edited in place (EDIT-315) or, for a file that cannot be edited, read-only
     /// (EDIT-202). A file that is no text any more, or cannot be read, says so.
     pub(crate) fn text_view(&mut self, ui: &mut Ui, rel: PathBuf) {
@@ -496,9 +536,9 @@ impl crate::app::ShaleApp {
         if let Loaded::Text(text) = &*loaded {
             self.xml_diagram_offer(ui, &rel, &text.text);
         }
+        self.text_tabs.entry(rel.clone()).or_default().remembered = chosen;
+        self.take_in_read(&rel, &abs, &loaded);
         let tab = self.text_tabs.entry(rel.clone()).or_default();
-        tab.remembered = chosen;
-        tab.sync(&abs, &loaded);
         let (open_program, menu) = status_row(ui, tab, &loaded);
         let asked = tab.doc.as_ref().and_then(|doc| bars(ui, doc, kept));
         ui.add_space(4.0);

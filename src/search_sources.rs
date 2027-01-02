@@ -853,7 +853,7 @@ pub fn bar(ui: &mut Ui, bar: &Bar, filter: &mut Filter, cfg: &mut SearchConfig) 
         for &kind in &available {
             let label = bar.counts.map_or_else(|| kind.group().to_string(), |c| c.text(kind, bar.limit));
             let on = bar.listed.contains(kind);
-            let text = RichText::new(label).size(12.0).color(if on { crate::theme::palette().text_strong } else { crate::theme::palette().muted });
+            let text = RichText::new(label).color(if on { crate::theme::palette().text_strong } else { crate::theme::palette().muted });
             let mut tip = format!("Click: list only {}, again: back. Shift+click: switch {} in or out of the default selection.", kind.group(), kind.group());
             if default.toggled_among(kind, &available).is_none() {
                 tip.push_str(" The last selected source cannot be switched off.");

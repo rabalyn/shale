@@ -25,10 +25,16 @@ fn run_with(script: &str, prev_published: Option<&str>) {
     assert!(!text.contains("not ok"), "{script}:\n{text}");
 }
 
-// spec: FORGE-011, DEV-098, DEV-128, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-031, FORGE-032
+// spec: FORGE-011, DEV-098, DEV-128, DEV-025, FORGE-015, DEV-045, DEV-046, DEV-047, FORGE-024, FORGE-031, FORGE-032, DEV-245
 #[test]
 fn forge_011_test_land_script_passes() {
     run("scripts/test-land.sh");
+}
+
+// spec: FORGE-011, FORGE-034, FORGE-042 (#1908, #1911): the release tests of `shale` in parts, and every built program ran
+#[test]
+fn forge_011_test_release_test_parts_script_passes() {
+    run("scripts/test-release-test-parts.sh");
 }
 
 // spec: DEV-043
@@ -117,6 +123,12 @@ fn upd_022_nothing_but_the_owner_runs_the_signing_script_and_no_workflow_names_t
 fn build_013_forge_014_release_scripts_ignore_inherited_prev_published() {
     run_with("scripts/test-release.sh", Some("v9.9.9"));
     run_with(".github/test-check-release.sh", Some("v9.9.9"));
+}
+
+// spec: BUILD-009, BUILD-021
+#[test]
+fn build_009_test_security_result_script_passes() {
+    run(".forgejo/scripts/test-security-result.sh");
 }
 
 // spec: BUILD-013
@@ -219,12 +231,30 @@ fn dev_010_test_code_in_test_folders_is_not_counted() {
     assert!(!cov.lines().any(|l| l.trim_start().starts_with("cargo llvm-cov ") && !l.contains("--version")), "no options of its own in the job");
     let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/coverage-check.sh")).unwrap();
     assert!(script.contains("IGNORE_REGEX='_tests/'"), "the regex of #1121");
-    // the measurement of `run` (its lcov file) and the lcov file and the table of the reports: all with the regex
+    // the lcov file and the table of the report, which `run` and `report` share: both with the regex
     let calls: Vec<&str> = script.lines().map(str::trim).filter(|l| l.starts_with("cargo llvm-cov ") && l.contains("--ignore-filename-regex")).collect();
-    assert_eq!(calls.len(), 4, "the lcov file of the run and the lcov file and the table of both reports: {calls:?}");
+    assert_eq!(calls.len(), 2, "the lcov file and the table of the report: {calls:?}");
     for call in calls {
         assert!(call.ends_with("--ignore-filename-regex \"$IGNORE_REGEX\""), "{call}");
     }
+}
+
+// spec: SHAPE-004 (#1912): the list of the released shape ids is only added to
+#[test]
+fn shape_004_test_released_shape_ids_script_passes() {
+    run("scripts/test-released-shape-ids.sh");
+}
+
+// spec: FORGE-042 (ADR-0094): the proof of a full check in the tag, and what may differ from the tested commit
+#[test]
+fn forge_042_test_tested_here_script_passes() {
+    run("scripts/test-tested-here.sh");
+}
+
+// spec: BUILD-085
+#[test]
+fn build_085_test_peak_memory_script_passes() {
+    run("scripts/test-peak-memory.sh");
 }
 
 // spec: DEV-128 (#979): the checks of the coverage script (record, fingerprint, tool, ratchet) with a stand-in cargo
@@ -233,14 +263,16 @@ fn dev_128_test_coverage_check_script_passes() {
     run("scripts/test-coverage-check.sh");
 }
 
-// spec: DEV-010 (#461): coverage runs for every tag push, check and release, because mirror needs it
-// (that mirror needs all four jobs is build_016_mirror_needs_every_check_job_of_a_tag_push)
+// spec: FORGE-002, DEV-010, DEV-128 (ADR-0094): a tag runs only the light jobs; the heavy ones are started by hand, the coverage of a tag is
+// measured on the owner's computer (scripts/tested-here.sh reads that record)
 #[test]
-fn dev_010_coverage_runs_for_every_tag_push() {
-    let cov = ci_job("coverage");
-    let cond = cov.lines().find(|l| l.trim_start().starts_with("if:")).expect("the coverage job has a condition");
-    assert!(cond.contains("github.event_name != 'schedule'") && cond.contains("github.event_name != 'workflow_dispatch'"), "tag pushes only, not weekly, not by hand: {cond}");
-    assert!(!cond.contains("contains(github.ref_name"), "check and release tags alike: {cond}");
+fn forge_002_the_heavy_jobs_run_by_hand_only() {
+    let ci = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/workflows/ci.yml")).unwrap();
+    assert!(!ci.lines().any(|l| l.trim() == "schedule:"), "no weekly run: it would build `shale`");
+    for job in ["build", "coverage", "env-tests"] {
+        let cond = ci_job(job).lines().find(|l| l.starts_with("    if:")).unwrap_or_else(|| panic!("{job} has no condition")).to_string();
+        assert!(cond.contains("github.event_name == 'workflow_dispatch'") && !cond.contains("||"), "{job}: {cond}");
+    }
 }
 
 // spec: FORGE-002 (#855): a manual run names the env suites to try on the runner; it then runs only env-tests
@@ -249,12 +281,12 @@ fn forge_002_a_manual_run_can_choose_its_env_suites() {
     let ci = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/workflows/ci.yml")).unwrap();
     assert!(ci.contains("  workflow_dispatch:\n    inputs:\n      env_suites:\n"), "workflow_dispatch has no input env_suites");
     let cond = |job: &str| ci_job(job).lines().find(|l| l.trim_start().starts_with("if:")).unwrap_or_else(|| panic!("{job} has no condition")).to_string();
-    for job in ["build", "unused-deps"] {
+    for job in ["build", "unused-deps", "checks", "coverage"] {
         let c = cond(job);
         assert!(c.contains("github.event.inputs.env_suites == ''"), "{job} must skip a manual run that names env suites: {c}");
     }
     let env = cond("env-tests");
-    assert!(env.contains("github.event_name != 'workflow_dispatch'") && env.contains("github.event.inputs.env_suites != ''"), "env-tests runs by hand only with env_suites: {env}");
+    assert!(env.trim() == "if: github.event_name == 'workflow_dispatch'", "env-tests runs by hand, with env_suites or without: {env}");
     let job = ci_job("env-tests");
     assert!(job.contains("ENV_SUITES_INPUT: ${{ github.event.inputs.env_suites }}"), "the input goes through env:, not into the script");
     assert!(job.contains("if [ -n \"$ENV_SUITES_INPUT\" ]; then"), "an empty input must not be exported (it would run no suite)");

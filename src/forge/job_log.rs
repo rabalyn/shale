@@ -155,7 +155,7 @@ pub fn button(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, c: &Check) {
         Look::Loading => (crate::i18n::tr("forge-log-loading"), crate::i18n::tr("forge-log-loading"), false),
         Look::Hide => (crate::i18n::tr("forge-log-hide"), crate::i18n::tr("forge-log-memory"), true),
     };
-    let b = ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(12.0)).small()).on_hover_text(hover.as_str()).on_disabled_hover_text(hover.as_str());
+    let b = ui.add_enabled(enabled, egui::Button::new(RichText::new(label)).small()).on_hover_text(hover.as_str()).on_disabled_hover_text(hover.as_str());
     st.rects.push((format!("forge:log:{}", c.job), b.rect));
     if !b.clicked() {
         return;
@@ -201,7 +201,7 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
     ui.add_space(4.0);
     ui.group(|ui| {
         ui.horizontal_wrapped(|ui| {
-            crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-log-title", &[("name", open.name.as_str())])).strong().size(12.5)));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-log-title", &[("name", open.name.as_str())])).strong()));
             let hide = ui.small_button(crate::i18n::tr("forge-log-hide"));
             rects.push(("forge:log-hide".into(), hide.rect));
             if hide.clicked() {
@@ -210,10 +210,10 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
         });
         match &open.body {
             Body::Loading => {
-                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-loading")).color(pal.muted).size(12.5)));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-loading")).color(pal.muted)));
             }
             Body::Failed(why) => {
-                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-log-failed", &[("why", why.as_str())])).color(pal.link_missing).size(12.5)));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr_args("forge-log-failed", &[("why", why.as_str())])).color(pal.link_missing)));
                 let again = ui.small_button(crate::i18n::tr("forge-retry"));
                 rects.push(("forge:log-retry".into(), again.rect));
                 if again.clicked() {
@@ -222,7 +222,7 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
             }
             Body::Lines(log) => lines(ui, open, log),
         }
-        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-memory")).color(pal.muted).size(11.5)));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-memory")).color(pal.muted)));
     });
     action
 }
@@ -231,10 +231,10 @@ fn draw(ui: &mut Ui, rects: &mut Vec<(String, egui::Rect)>, open: &Open) -> Acti
 fn lines(ui: &mut Ui, open: &Open, log: &JobLog) {
     let pal = theme::palette();
     if log.cut {
-        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-cut")).color(pal.muted).size(12.0)));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-cut")).color(pal.muted)));
     }
     if log.lines.is_empty() {
-        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-empty")).color(pal.muted).size(12.5)));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(crate::i18n::tr("forge-log-empty")).color(pal.muted)));
         return;
     }
     let row = ui.text_style_height(&egui::TextStyle::Monospace);
@@ -244,7 +244,7 @@ fn lines(ui: &mut Ui, open: &Open, log: &JobLog) {
     let draw = |ui: &mut Ui, range: std::ops::Range<usize>| {
         for line in &log.lines[range] {
             // (a plain label: the text is never read as Markdown, an address or a link in it is only text)
-            crate::text_select::label(ui, egui::Label::new(RichText::new(line.as_str()).monospace().size(12.0)).extend());
+            crate::text_select::label(ui, egui::Label::new(RichText::new(line.as_str()).monospace()).extend());
         }
     };
     if whole {
