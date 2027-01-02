@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shale_addon_sdk::host::{notify, request, Host};
 use shale_source_protocol::doc::Doc;
+use shale_source_protocol::words::same_name;
 use shale_source_protocol::{methods, SinkHeld, SinkOpen, SinkOpened, SinkOutside, SinkOverwrite, TaskProgress, SINK_OPEN};
 use std::collections::{BTreeMap, HashSet};
 
@@ -736,14 +737,25 @@ fn changed_attachments(host: &mut dyn Host, client: &mut Client, page: &PageRef,
 const KEPT_HELD: &str =
     "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back or publish the private note too, or delete it there if nobody should see it there";
 
+/// The words for an attachment whose name the page shows only in another letter case or Unicode form (XWIKI-193).
+const KEPT_TWIN: &str = "kept: the page now shows a file whose name differs from this one only in letter case or in how its characters are written. Some XWiki databases take both for one file, so deleting this one could take the other. If the XWiki shows both and nobody needs this one, delete it there";
+
 /// Whether the attachment `name` is the one that a file of the host's held-back list of `note` has or had on a page (XWIKI-191): its own name (`attachment_name` of the file's name,
 /// as `PlanResolver::attachment` makes it), or that with six hexadecimal digits and a `-` in front (what `free_name` makes of two files of one name). A name that could be both
-/// a held file's and another's is kept: a doubtful match never deletes.
+/// a held file's and another's is kept: a doubtful match never deletes, so names are compared ignoring letter case and Unicode form (XWIKI-193).
 pub(crate) fn is_held(held: &[SinkHeld], note: &str, name: &str) -> bool {
     held.iter().filter(|h| h.note == note).flat_map(|h| h.files.iter()).any(|key| {
         let own = attachment_name(key);
-        name == own || name.strip_suffix(own.as_str()).and_then(|front| front.strip_suffix('-')).is_some_and(|hash| hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        same_name(name, &own) || name.split_once('-').is_some_and(|(hash, rest)| hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && same_name(rest, &own))
     })
+}
+
+/// XWIKI-193: the names of `unused` that are another spelling (letter case, Unicode form) of one the page shows are kept and said, without a
+/// request about them; the others are returned.
+fn keep_twins(page: &Page, reference: &str, unused: Vec<String>, out: &mut Outcome) -> Vec<String> {
+    let (twins, unused): (Vec<String>, Vec<String>) = unused.into_iter().partition(|n| page.attachments.iter().any(|a| same_name(&a.name, n)));
+    out.not_deleted.extend(twins.into_iter().map(|name| (reference.to_string(), name, KEPT_TWIN.to_string())));
+    unused
 }
 
 /// XWIKI-063 to XWIKI-067: delete from the page the attachments that were sent and that its note no longer uses, after the page's text and its
@@ -755,10 +767,12 @@ pub(crate) fn is_held(held: &[SinkHeld], note: &str, name: &str) -> bool {
 /// learned (the listing of a hidden page is empty), or that could not be asked for, is never deleted** and stays in the state. An attachment that another page
 /// shows (`Client::shown_elsewhere`), or that the server refuses to delete, is kept and said, and the push goes on. With `dry_run` nothing is sent and the
 /// lists say what would happen. **A file that the host holds back (`Run::held`, XWIKI-191) is never deleted, asked for or sent a request about:** it is kept, stays in `now` with its hash and
-/// version, and is said in `not_deleted` with its own words, in a dry run too. Returns how many were deleted; `now` loses them, and the ones that were replaced (no longer the add-on's).
+/// version, and is said in `not_deleted` with its own words, in a dry run too. **Nor is one whose name the page shows in another letter case or
+/// Unicode form** (XWIKI-193, [`keep_twins`]): some databases take both for one file. Returns how many were deleted; `now` loses them, and the ones that were replaced (no longer the add-on's).
 fn clean_up_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (page, reference, known): (&Page, &str, Option<&[RemoteAttachment]>), now: &mut Stored, out: &mut Outcome) -> Result<usize, Error> {
     let (kept, unused): (Vec<String>, Vec<String>) = now.attachments.keys().filter(|n| !page.attachments.iter().any(|a| &a.name == *n)).cloned().partition(|n| is_held(r.held, &page.note, n));
     out.not_deleted.extend(kept.into_iter().map(|name| (reference.to_string(), name, KEPT_HELD.to_string())));
+    let unused = keep_twins(page, reference, unused, out);
     if unused.is_empty() {
         return Ok(0);
     }

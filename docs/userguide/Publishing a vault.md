@@ -434,6 +434,9 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
   push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
   Only files listed in `.shale/sinks/xwiki/push.json` can be cleaned up, so attachments left by an older Shale stay.
+  A file whose name changed only in letter case (`pic.png` to `Pic.PNG`) or in how its characters are written goes up under the
+  new name, and the old one stays, listed as "not deleted": some XWiki databases take both names for one file. If the XWiki shows
+  both, you can delete the old one there.
 - **Nothing is published or pushed while a folder of the vault cannot be read** (the drive fails, the share does not answer): its notes would look
   deleted. The message names the folder; try again when it can be read. A folder you have no right to read is only named in the result.
 - **A file that is away is kept in the XWiki**: when a note still shows a picture or file that is not in the vault now (its folder is on a drive that is

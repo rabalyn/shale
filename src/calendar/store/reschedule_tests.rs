@@ -3,10 +3,11 @@
 //! to CAL-040), and on a calendar of an add-on through the pretend add-on of the store's tests (EXT-195). The same against a real CalDAV server, through the
 //! real add-on, is `addon_caldav::env_tests::drag`.
 
+use super::reschedule::content;
 use super::Scope;
-use crate::calendar::ics::{parse_ics, Event};
+use crate::calendar::ics::{parse_ics, to_ics, Alarm, Event};
 use crate::calendar::store::tests::wait;
-use crate::calendar::store::{fake, file_of, CalendarSource, CalendarStore, Occ, SourceKind};
+use crate::calendar::store::{fake, file_of, CalendarSource, CalendarStore, Occ, SourceKind, CHANGED_IN_FILE, TWO_WITH_ONE_ID};
 use std::path::PathBuf;
 
 const H: i64 = 3600;
@@ -436,4 +437,399 @@ fn cal_039_a_calendar_of_an_add_on_that_the_account_cannot_change_refuses_a_move
     let e = store.reschedule(&src.id, &o, o.start + H, o.end + H, Scope::All, None).err().unwrap();
     assert!(e.contains("“Work” is read-only"), "{e}");
     assert_eq!(link.text("once.ics"), before, "nothing was written");
+}
+
+// ---- what two copies of an event are compared by (CAL-063): what another program changed is not lost, and what only spells the event another way refuses nothing
+
+/// A daily series with a reminder, an invited person and a line of another program.
+const PLAN: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:plan\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20261110T090000Z\r\nDTEND:20261110T100000Z\r\nRRULE:FREQ=DAILY;COUNT=6\r\nSUMMARY:Plan\r\nATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.com\r\nX-MINE:a\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Plan\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+/// What another program can change that the title and the times do not show: the case, the text it replaces and with what.
+const UNSEEN: [(&str, &str, &str); 5] = [
+    ("reminder", "TRIGGER:-PT15M", "TRIGGER:-PT30M"),
+    ("time zone", "DTSTART:20261110T090000Z", "DTSTART;TZID=Europe/Berlin:20261110T100000"),
+    ("extra date", "X-MINE:a", "X-MINE:a\r\nRDATE:20261201T090000Z"),
+    ("unknown line", "X-MINE:a", "X-MINE:b"),
+    ("accepted answer", "PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED"),
+];
+
+/// What another writer may do to the file without changing the event.
+const HARMLESS: [(&str, &str, &str); 12] = [
+    ("order of lines", "SUMMARY:Plan\r\nATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.com\r\nX-MINE:a\r\n", "X-MINE:a\r\nATTENDEE;CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.com\r\nSUMMARY:Plan\r\n"),
+    ("order of the reminder's lines", "ACTION:DISPLAY\r\nDESCRIPTION:Plan", "DESCRIPTION:Plan\r\nACTION:DISPLAY"),
+    ("DTSTAMP", "DTSTAMP:20260101T000000Z", "DTSTAMP:20270101T000000Z"),
+    ("LAST-MODIFIED", "X-MINE:a", "X-MINE:a\r\nLAST-MODIFIED:20270101T000000Z"),
+    ("SEQUENCE", "X-MINE:a", "X-MINE:a\r\nSEQUENCE:4"),
+    ("CREATED", "X-MINE:a", "X-MINE:a\r\nCREATED:20250101T000000Z"),
+    ("folding", "SUMMARY:Plan", "SUMMARY:Pl\r\n an"),
+    ("case of property names", "SUMMARY:Plan\r\n", "summary:Plan\r\n"),
+    ("case of names and addresses", "CN=Bob;PARTSTAT=NEEDS-ACTION:mailto:bob@example.com", "CN=BOB;PARTSTAT=needs-action:MAILTO:Bob@Example.COM"),
+    ("default parameters", "PARTSTAT=NEEDS-ACTION", "PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=FALSE;CUTYPE=INDIVIDUAL;SCHEDULE-STATUS=1.1"),
+    ("value type", "DTSTART:20261110T090000Z", "DTSTART;VALUE=DATE-TIME:20261110T090000Z"),
+    ("trigger spelled another way", "TRIGGER:-PT15M", "TRIGGER:-P0DT0H15M0S"),
+];
+
+/// A store with the calendar "Home" holding [`PLAN`].
+fn planned(tag: &str) -> (CalendarStore, CalendarSource, PathBuf, test_dir::TestDir) {
+    let (mut store, src, file, dir) = local(tag);
+    std::fs::write(&file, PLAN).unwrap();
+    store.reload_local();
+    (store, src, file, dir)
+}
+
+/// Another program replaces a text of the file; returns what the file holds then.
+fn change_file(file: &std::path::Path, from: &str, to: &str) -> Vec<u8> {
+    let text = crate::fsutil::read_to_string(file).unwrap();
+    assert!(text.contains(from), "{from} in {text}");
+    crate::fsutil::write_atomic(file, text.replace(from, to).as_bytes()).unwrap();
+    std::fs::read(file).unwrap()
+}
+
+/// A second local calendar "Work" beside `home`, whose file is not there yet.
+fn with_work(store: &mut CalendarStore, home: &CalendarSource) -> (CalendarSource, PathBuf) {
+    let work = store.new_local_source("Work", std::slice::from_ref(home));
+    let file = file_of(&work).unwrap().to_path_buf();
+    store.set_sources(vec![home.clone(), work.clone()]);
+    (work, file)
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_a_change_that_is_not_shown_is_not_lost_by_a_save_a_delete_or_a_removed_date() {
+    for (case, from, to) in UNSEEN {
+        for op in ["save", "delete", "one date"] {
+            let (store, src, file, _dir) = planned("63-unseen");
+            let loaded = store.find(&src.id, "plan").unwrap();
+            let theirs = change_file(&file, from, to);
+            let job = match op {
+                "save" => {
+                    let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+                    store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None)
+                }
+                "delete" => store.delete_event(&src.id, loaded, None),
+                _ => store.delete_occurrence(&src.id, &loaded, start() + DAY, None),
+            };
+            let err = wait(&job.unwrap()).unwrap_err();
+            assert!(err.contains(CHANGED_IN_FILE), "{case}, {op}: {err}");
+            assert_eq!(std::fs::read(&file).unwrap(), theirs, "{case}, {op}");
+        }
+    }
+}
+
+// spec: CAL-063, CAL-040
+#[test]
+fn cal_063_a_change_that_is_not_shown_is_not_lost_by_an_undo() {
+    for (case, from, to) in UNSEEN {
+        let (mut store, src, file, _dir) = planned("63-undo");
+        let o = occ(&store, "Plan", start());
+        run(&mut store, &src, &o, o.start, o.end + H, Scope::All).unwrap();
+        let theirs = change_file(&file, from, to);
+        let err = undo(&mut store, &src).unwrap_err();
+        assert!(err.starts_with("Could not undo the move of “Plan”") && err.contains(CHANGED_IN_FILE), "{case}: {err}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "{case}");
+    }
+}
+
+// spec: CAL-063, CAL-062
+#[test]
+fn cal_063_a_change_that_is_not_shown_keeps_the_event_in_the_calendar_it_is_moved_from() {
+    for (case, from, to) in UNSEEN {
+        let (mut store, src, file, _dir) = planned("63-move");
+        let (work, _) = with_work(&mut store, &src);
+        let loaded = store.find(&src.id, "plan").unwrap();
+        let theirs = change_file(&file, from, to);
+        let job = store.save_event(&work.id, loaded.clone(), Some((src.id.clone(), loaded)), None).unwrap();
+        // the new calendar has it; the removal from the old one is refused, and the answer says so
+        let said = wait(&job).unwrap_or_else(|e| e);
+        assert!(said.contains(CHANGED_IN_FILE), "{case}: {said}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "{case}");
+    }
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_another_spelling_of_the_same_event_does_not_refuse_a_save() {
+    for (case, from, to) in HARMLESS {
+        let (store, src, file, _dir) = planned("63-harmless");
+        let loaded = store.find(&src.id, "plan").unwrap();
+        change_file(&file, from, to);
+        let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+        let r = wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None).unwrap());
+        assert!(r.is_ok(), "{case}: {r:?}");
+        assert_eq!(stored(&file)[0].summary, "Mine", "{case}");
+    }
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_a_save_that_failed_goes_through_when_it_is_tried_again_and_nothing_changed() {
+    let (store, src, file, _dir) = planned("63-retry");
+    let loaded = store.find(&src.id, "plan").unwrap();
+    let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(wait(&store.save_event(&src.id, edited.clone(), Some((src.id.clone(), loaded.clone())), None).unwrap()).is_err());
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, PLAN).unwrap();
+    wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    assert_eq!(stored(&file)[0].summary, "Mine");
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_a_dialog_that_was_open_while_the_calendar_was_loaded_again_does_not_write_over_the_other_change() {
+    for (case, from, to) in [("title", "SUMMARY:Plan", "SUMMARY:Theirs"), ("reminder", "TRIGGER:-PT15M", "TRIGGER:-PT30M")] {
+        let (mut store, src, file, _dir) = planned("63-open");
+        let (work, work_file) = with_work(&mut store, &src);
+        // what the dialog began with
+        let begun = store.find(&src.id, "plan").unwrap();
+        let theirs = change_file(&file, from, to);
+        store.reload_local();
+        let edited = Event { location: "Mine".into(), ..begun.clone() };
+        let err = wait(&store.save_event(&src.id, edited.clone(), Some((src.id.clone(), begun.clone())), None).unwrap()).unwrap_err();
+        assert!(err.contains(CHANGED_IN_FILE), "{case}: {err}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "{case}");
+        let err = store.save_event(&work.id, edited, Some((src.id.clone(), begun)), None).expect_err(case);
+        assert!(err.contains(CHANGED_IN_FILE), "{case}: {err}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "{case}");
+        assert!(!work_file.exists(), "{case}: nothing was written to the other calendar");
+    }
+}
+
+/// One way the event dialog changes an event, by name.
+type Edit = (&'static str, fn(&mut Event));
+
+// spec: CAL-063, CAL-062
+#[test]
+fn cal_063_what_is_compared_stays_through_a_write_and_a_read_and_a_move_goes_through() {
+    let edits: [Edit; 6] = [
+        ("as read", |_| {}),
+        ("new reminder", |e| e.alarms.push(Alarm::before_start(1800))),
+        ("other zone", |e| e.tzid = Some("America/New_York".into())),
+        ("another attendee", |e| e.attendees.push("Carl <carl@example.com>".into())),
+        ("skipped date", |e| e.exdates.push(e.start + 14 * DAY)),
+        ("no source lines", |e| {
+            e.src.clear();
+            e.zones.clear();
+        }),
+    ];
+    for (case, edit) in edits {
+        let mut parts = parse_ics(crate::calendar::ics::tests::RICH);
+        edit(parts.iter_mut().find(|e| e.recurrence_id.is_none()).unwrap());
+        let once = parse_ics(&to_ics("", &parts));
+        assert_eq!(content(&parts), content(&once), "{case}");
+        assert_eq!(content(&parts), content(&parse_ics(&to_ics("", &once))), "{case}: a second time");
+        let (mut store, src, file, _dir) = local("63-stable");
+        std::fs::write(&file, to_ics("Home", &parts)).unwrap();
+        store.reload_local();
+        let (work, _) = with_work(&mut store, &src);
+        let moving = store.find(&src.id, "rich-1").unwrap();
+        let said = wait(&store.save_event(&work.id, moving.clone(), Some((src.id.clone(), moving)), None).unwrap()).unwrap();
+        assert!(said.starts_with("Moved"), "{case}: {said}");
+        assert!(stored(&file).iter().all(|e| e.uid != "rich-1"), "{case}");
+    }
+}
+
+// spec: CAL-063, CAL-040
+#[test]
+fn cal_063_a_series_with_a_reminder_and_a_line_of_its_own_is_moved_undone_and_deleted() {
+    let (mut store, src, file, _dir) = local("63-series");
+    change_file(&file, "X-KEEP-ME:yes\r\n", "X-KEEP-ME:yes\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Daily\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\n");
+    store.reload_local();
+    let original = shape(&stored(&file));
+    for scope in [Scope::This, Scope::All] {
+        let o = occ(&store, "Daily", start() + DAY);
+        run(&mut store, &src, &o, o.start + H, o.end + H, scope).unwrap();
+        undo(&mut store, &src).unwrap();
+        assert_eq!(shape(&stored(&file)), original, "{scope:?}");
+    }
+    let master = store.find(&src.id, "daily").unwrap();
+    wait(&store.delete_occurrence(&src.id, &master, start() + 4 * DAY, None).unwrap()).unwrap();
+    store.after_write(std::slice::from_ref(&src.id));
+    let master = store.find(&src.id, "daily").unwrap();
+    wait(&store.delete_event(&src.id, master, None).unwrap()).unwrap();
+    assert!(stored(&file).iter().all(|e| e.uid != "daily"));
+}
+
+/// The server adds a line to everything it is given from now on.
+fn server_adds_a_line(link: &fake::FakeLink) {
+    *link.adds_line.lock().unwrap() = Some("X-SERVER:added".into());
+}
+
+/// Move the single event of the server's calendar by an hour and load what the server has then.
+fn move_once(store: &mut CalendarStore, src: &CalendarSource, from: i64) {
+    let o = occ(store, "Once", from);
+    run(store, src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    settle(store);
+}
+
+fn puts(link: &fake::FakeLink) -> usize {
+    link.log().iter().filter(|l| l.starts_with("put")).count()
+}
+
+// spec: CAL-063, CAL-040, EXT-195
+#[test]
+fn cal_063_a_move_on_a_server_that_adds_lines_is_undone() {
+    let (mut store, src, link, _dir) = addon_store("63-adds");
+    server_adds_a_line(&link);
+    let first = start() + DAY + 3 * H;
+    move_once(&mut store, &src, first);
+    assert!(link.text("once.ics").unwrap().contains("X-SERVER:added"));
+    undo(&mut store, &src).unwrap();
+    settle(&mut store);
+    assert_eq!(text_events(&link, "once.ics")[0].start, first);
+}
+
+// spec: CAL-063, CAL-040, EXT-195
+#[test]
+fn cal_063_two_moves_on_a_server_that_adds_lines_are_undone_one_after_the_other() {
+    let (mut store, src, link, _dir) = addon_store("63-adds-two");
+    server_adds_a_line(&link);
+    let first = start() + DAY + 3 * H;
+    move_once(&mut store, &src, first);
+    move_once(&mut store, &src, first + H);
+    undo(&mut store, &src).unwrap();
+    settle(&mut store);
+    assert_eq!(text_events(&link, "once.ics")[0].start, first + H);
+    undo(&mut store, &src).unwrap();
+    settle(&mut store);
+    assert_eq!(text_events(&link, "once.ics")[0].start, first);
+}
+
+// spec: CAL-063, CAL-040, EXT-195
+#[test]
+fn cal_063_an_undo_on_a_server_that_adds_lines_is_refused_after_somebody_elses_change() {
+    let (mut store, src, link, _dir) = addon_store("63-adds-theirs");
+    server_adds_a_line(&link);
+    move_once(&mut store, &src, start() + DAY + 3 * H);
+    link.change("once.ics", &fake_text_with(&link, "X-SERVER:added", "X-SERVER:theirs"));
+    store.sync_now(&src.id);
+    settle(&mut store);
+    let (theirs, sent) = (link.text("once.ics"), puts(&link));
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    assert_eq!((link.text("once.ics"), puts(&link)), (theirs, sent), "nothing was sent");
+}
+
+// spec: CAL-063, CAL-040, EXT-195
+#[test]
+fn cal_063_an_undo_is_refused_when_the_server_adds_a_line_and_answers_without_a_version() {
+    let (mut store, src, link, _dir) = addon_store("63-adds-silent");
+    server_adds_a_line(&link);
+    link.no_version.store(true, std::sync::atomic::Ordering::SeqCst);
+    move_once(&mut store, &src, start() + DAY + 3 * H);
+    let (moved, sent) = (link.text("once.ics"), puts(&link));
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    assert_eq!((link.text("once.ics"), puts(&link)), (moved, sent), "nothing was sent");
+}
+
+// spec: CAL-063, CAL-040, EXT-195
+#[test]
+fn cal_063_an_edit_of_the_same_event_after_the_move_refuses_the_undo() {
+    let (mut store, src, link, _dir) = addon_store("63-adds-edit");
+    server_adds_a_line(&link);
+    move_once(&mut store, &src, start() + DAY + 3 * H);
+    let loaded = store.find(&src.id, "once").unwrap();
+    let edited = Event { alarms: vec![Alarm::before_start(600)], ..loaded.clone() };
+    wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    store.after_write(std::slice::from_ref(&src.id));
+    settle(&mut store);
+    let (theirs, sent) = (link.text("once.ics"), puts(&link));
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    assert_eq!((link.text("once.ics"), puts(&link)), (theirs, sent), "nothing was sent");
+}
+
+/// Two daily series that differ in their place only; `uid` is their UID line, or nothing (both get the same made-up ID then).
+fn twins(uid: &str, second_place: &str) -> String {
+    let one = |place: &str| format!("BEGIN:VEVENT\r\n{uid}DTSTART:20261110T090000Z\r\nDTEND:20261110T100000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Twin\r\nLOCATION:{place}\r\nEND:VEVENT\r\n");
+    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{}{}END:VCALENDAR\r\n", one("Room 1"), one(second_place))
+}
+
+/// A store with the calendar "Home" holding `text`, and the first event of the title "Twin".
+fn twinned(tag: &str, text: &str) -> (CalendarStore, CalendarSource, PathBuf, Event, test_dir::TestDir) {
+    let (mut store, src, file, dir) = local(tag);
+    std::fs::write(&file, text).unwrap();
+    store.reload_local();
+    let o = occ(&store, "Twin", start());
+    let loaded = store.event(&o).unwrap().clone();
+    (store, src, file, loaded, dir)
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_two_different_events_with_one_id_in_a_file_are_not_written_over() {
+    for (case, uid) in [("one UID", "UID:twin\r\n"), ("no UID", "")] {
+        let (mut store, src, file, loaded, _dir) = twinned("63-twins", &twins(uid, "Room 2"));
+        let (work, work_file) = with_work(&mut store, &src);
+        let before = std::fs::read(&file).unwrap();
+        let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+        let o = occ(&store, "Twin", start());
+        let refused = [
+            ("save", store.save_event(&src.id, edited, Some((src.id.clone(), loaded.clone())), None).err()),
+            ("drag", store.reschedule(&src.id, &o, o.start, o.end + H, Scope::All, None).err()),
+            ("move", store.save_event(&work.id, loaded.clone(), Some((src.id.clone(), loaded.clone())), None).err()),
+            ("one date", store.delete_occurrence(&src.id, &loaded, start() + DAY, None).err()),
+            ("delete", store.delete_event(&src.id, loaded.clone(), None).err()),
+        ];
+        for (op, err) in refused {
+            assert_eq!(err.as_deref(), Some(TWO_WITH_ONE_ID), "{case}, {op}");
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before, "{case}");
+        assert!(!work_file.exists(), "{case}: nothing was written to the other calendar");
+    }
+}
+
+// spec: CAL-063, CAL-040
+#[test]
+fn cal_063_one_date_of_two_events_with_one_id_is_moved_and_undone_without_losing_one() {
+    let (mut store, src, file, _loaded, _dir) = twinned("63-twins-date", &twins("UID:twin\r\n", "Room 2"));
+    let places = |file: &std::path::Path| {
+        let mut v: Vec<String> = stored(file).into_iter().map(|e| e.location).collect();
+        v.sort();
+        v
+    };
+    let o = occ(&store, "Twin", start() + DAY);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::This).unwrap();
+    assert_eq!(places(&file).len(), 3, "both series and the date that moved");
+    undo(&mut store, &src).unwrap();
+    assert_eq!(places(&file), ["Room 1", "Room 2"]);
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_two_identical_events_with_one_id_do_not_refuse_a_save() {
+    let (store, src, file, loaded, _dir) = twinned("63-same", &twins("UID:twin\r\n", "Room 1"));
+    let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+    wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    assert!(stored(&file).iter().any(|e| e.summary == "Mine"));
+}
+
+// spec: CAL-063, EXT-195
+#[test]
+fn cal_063_one_of_two_events_of_a_server_with_one_id_is_saved_and_moved_alone() {
+    let (mut store, src, link, _dir) = addon_store("63-server-twins");
+    link.add("twin.ics", &resource("once").replace("SUMMARY:Once", "SUMMARY:Twin"));
+    store.sync_now(&src.id);
+    settle(&mut store);
+    let loaded = store.find(&src.id, "once").unwrap();
+    let mine = loaded.href.clone().unwrap();
+    let other = if mine == "once.ics" { "twin.ics" } else { "once.ics" };
+    let theirs = link.text(other);
+    let edited = Event { location: "Mine".into(), ..loaded.clone() };
+    wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    assert!(link.text(&mine).unwrap().contains("LOCATION:Mine"));
+    assert_eq!(link.text(other), theirs);
+    // loaded anew, so that each has its own address again, and moved to a calendar of this computer
+    store.after_write(std::slice::from_ref(&src.id));
+    settle(&mut store);
+    let (work, _) = with_work(&mut store, &src);
+    let loaded = store.find(&src.id, "once").unwrap();
+    let mine = loaded.href.clone().unwrap();
+    let other = if mine == "once.ics" { "twin.ics" } else { "once.ics" };
+    let theirs = link.text(other);
+    let said = wait(&store.save_event(&work.id, loaded.clone(), Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    assert!(said.starts_with("Moved"), "{said}");
+    assert_eq!((link.text(&mine), link.text(other)), (None, theirs));
 }

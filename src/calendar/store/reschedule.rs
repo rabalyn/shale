@@ -2,9 +2,9 @@
 //! steps that can be undone.
 
 use super::{run_job, write_to, CalendarStore, Job, Pending};
-use crate::calendar::ics::Event;
+use crate::calendar::ics::{self, Alarm, Event};
 use crate::calendar::store::Occ;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// What a move or resize of one date of a repeating event changes (CAL-038).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -25,6 +25,10 @@ pub struct UndoStep {
     pub(super) before: Vec<Event>,
     /// The event as the move leaves it, as [`content`] keys: undone only while it still is this (CAL-040).
     pub(super) after: Vec<String>,
+    /// The same without what is not shown ([`seen_content`]).
+    seen: Vec<String>,
+    /// The version tag the server answered the move with; only the job of the move fills it.
+    version: Arc<OnceLock<String>>,
     /// the title of the event, for the messages and the tooltip
     pub title: String,
 }
@@ -68,9 +72,15 @@ impl CalendarStore {
         };
         let title = ev.summary.clone();
         let original = (source_id.to_string(), original);
-        let after = content(&self.parts_to_write(&event, Some(&original), true));
-        let job = self.save_event(source_id, event, Some(original), ctx)?;
-        self.pending.push((job.clone(), Pending::Step(UndoStep { source: source_id.to_string(), uid: ev.uid, before, after, title })));
+        let parts = self.parts_to_write(&event, Some(&original), true);
+        let (after, seen) = (content(&parts), seen_content(&parts));
+        // a server may keep the move before this one with lines of its own: its step is brought up to date, so it can still be undone after this one
+        if let Some(step) = self.undo.iter_mut().rev().find(|s| s.source == source_id && s.uid == ev.uid) {
+            step.take_written(&before);
+        }
+        let version = Arc::new(OnceLock::new());
+        let job = self.save_noting(source_id, event, Some(original), ctx, Arc::clone(&version))?;
+        self.pending.push((job.clone(), Pending::Step(UndoStep { source: source_id.to_string(), uid: ev.uid, before, after, seen, version, title })));
         Ok(job)
     }
 
@@ -99,7 +109,8 @@ impl CalendarStore {
     /// refused and nothing is written: it would take their change away without a copy (CAL-040). The
     /// version tag it has now is sent, so a change the window has not seen yet is refused by the server (CAL-004). Returns the job and the id of the calendar to load again.
     pub fn undo_last(&mut self, ctx: Option<eframe::egui::Context>) -> Result<(Job, String), String> {
-        let step = self.undo.pop().ok_or("There is nothing to undo")?;
+        let mut step = self.undo.pop().ok_or("There is nothing to undo")?;
+        step.take_written(&self.series(&step.source, &step.uid));
         let started = (|| {
             let (target, name) = self.target(&step.source)?;
             if self.read_only.contains(&step.source) {
@@ -139,23 +150,134 @@ impl CalendarStore {
     }
 }
 
-/// What a person sees of the parts of an event, one line each and in a fixed order: what two copies of an event are compared by
-/// (the address, the version tag and the lines a write adds, such as the stamp, are not a change of the event).
+impl UndoStep {
+    /// A server may add lines of its own to what the move wrote. When `now` still has the version the move got as its answer in every part, and shows what the move
+    /// left, it is what the move left. Without such a version the full comparison of [`content`] decides (CAL-063).
+    fn take_written(&mut self, now: &[Event]) {
+        let Some(version) = self.version.get() else { return };
+        if !now.is_empty() && now.iter().all(|e| e.etag.as_ref() == Some(version)) && seen_content(now) == self.seen {
+            self.after = content(now);
+        }
+    }
+}
+
+/// What two copies of an event are compared by, one line for each part and in a fixed order (CAL-063). Each part is first brought to the form it is written in, so an
+/// event that was edited and the same event read back compare alike. What counts: what a person sees ([`seen`]), the time zone and whether the time is floating, the
+/// reminders, every other line, and the parameters of the lines of the fields. What does not: the order and spelling of lines, the stamps and the counter a write
+/// renews, the version tag and the address, and parameters that only say the default. Time zone definitions (`zones`) are not compared: the definition that another
+/// event of the same file brought would make a good save look changed.
 pub(in crate::calendar::store) fn content(parts: &[Event]) -> Vec<String> {
     let mut v: Vec<String> = parts
         .iter()
         .map(|e| {
-            let mut exdates = e.exdates.clone();
-            exdates.sort_unstable();
-            // the people are compared by their words, in any order and case: how a writer spells `Name <address>` is not a change of the event
-            let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-            let mut attendees: Vec<String> = e.attendees.iter().map(|a| words(a)).collect();
-            attendees.sort();
-            format!("{:?}", ((&e.uid, e.recurrence_id, &e.summary, &e.description, &e.location, &e.url, words(&e.organizer), attendees), (&e.status, e.start, e.end, e.all_day, &e.rrule, exdates, &e.categories, e.transparent)))
+            let e = as_written(e);
+            format!("{:?}", (seen(&e), &e.tzid, e.floating, unseen(&e)))
         })
         .collect();
     v.sort();
     v
+}
+
+/// [`content`] without the time zone, the reminders, the parameters and the other lines.
+fn seen_content(parts: &[Event]) -> Vec<String> {
+    let mut v: Vec<String> = parts.iter().map(|e| seen(&as_written(e))).collect();
+    v.sort();
+    v
+}
+
+/// The event as it is read back after it was written.
+fn as_written(e: &Event) -> Event {
+    ics::parse_ics(&ics::to_ics("", std::slice::from_ref(e))).into_iter().next().unwrap_or_else(|| e.clone())
+}
+
+/// What a person sees of one part.
+fn seen(e: &Event) -> String {
+    let mut exdates = e.exdates.clone();
+    exdates.sort_unstable();
+    // the people are compared by their words, in any order and case: how a writer spells `Name <address>` is not a change of the event
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let mut attendees: Vec<String> = e.attendees.iter().map(|a| words(a)).collect();
+    attendees.sort();
+    format!("{:?}", ((&e.uid, e.recurrence_id, &e.summary, &e.description, &e.location, &e.url, words(&e.organizer), attendees), (&e.status, e.start, e.end, e.all_day, &e.rrule, exdates, &e.categories, e.transparent)))
+}
+
+/// The reminders and what the lines of a part hold beyond its fields, in a fixed order.
+fn unseen(e: &Event) -> Vec<String> {
+    let mut out: Vec<String> = e.alarms.iter().map(reminder_key).collect();
+    let mut i = 0;
+    while i < e.src.len() {
+        let (name, _, value) = ics::split_line(&e.src[i]);
+        if name == "BEGIN" {
+            let end = ics::block_end(&e.src, i);
+            // the reminders are taken from the event above
+            if !value.trim().eq_ignore_ascii_case("VALARM") {
+                out.push(format!("{:?}", line_keys(&e.src[i..end])));
+            }
+            i = end;
+            continue;
+        }
+        out.extend(property_key(e, &e.src[i]));
+        i += 1;
+    }
+    out.sort();
+    out
+}
+
+/// One line as it is compared: the name, the parameters in a fixed order and the value.
+fn line_key(line: &str) -> String {
+    let (name, mut params, value) = ics::split_line(line);
+    params.sort();
+    format!("{:?}", (name, params, value.trim_end()))
+}
+
+fn line_keys<'a>(lines: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut keys: Vec<String> = lines.into_iter().map(|l| line_key(l)).collect();
+    keys.sort();
+    keys
+}
+
+/// A reminder; how its time before the start is spelled does not count.
+fn reminder_key(a: &Alarm) -> String {
+    let lines = line_keys(a.raw.iter().filter(|l| a.before.is_none() || ics::split_line(l).0 != "TRIGGER"));
+    format!("{:?}", ("VALARM", a.before, lines))
+}
+
+/// What one line of a part adds to the comparison, if anything. The value of a line of a field is in [`seen`] already, so only parameters that say something
+/// count there (and for a person the address they belong to).
+fn property_key(e: &Event, line: &str) -> Option<String> {
+    let (name, params, value) = ics::split_line(line);
+    if matches!(name.as_str(), "DTSTAMP" | "LAST-MODIFIED" | "SEQUENCE" | "CREATED" | "END") {
+        return None;
+    }
+    if ics::field_of(&name).is_none() {
+        return Some(line_key(line));
+    }
+    let mut left: Vec<(String, String)> = params.into_iter().filter(|(key, value)| !says_nothing(e, &name, key, value)).collect();
+    if left.is_empty() {
+        return None;
+    }
+    left.sort();
+    let mut who = String::new();
+    if matches!(name.as_str(), "ATTENDEE" | "ORGANIZER") {
+        let address = value.trim().to_lowercase();
+        who = address.strip_prefix("mailto:").unwrap_or(&address).to_string();
+    }
+    Some(format!("{:?}", (name, who, left)))
+}
+
+/// A parameter of the line `name` of a field that is no change: it is compared elsewhere, or it says the default of RFC 5545 that a server may add.
+fn says_nothing(e: &Event, name: &str, key: &str, value: &str) -> bool {
+    let says = |d: &str| value.eq_ignore_ascii_case(d);
+    match key {
+        "CN" | "VALUE" | "SCHEDULE-STATUS" => true,
+        // the zone of the start is compared on its own; an end in another zone is not
+        "TZID" => name != "DTEND" || e.tzid.as_deref() == Some(value),
+        "PARTSTAT" => says("NEEDS-ACTION"),
+        "ROLE" => says("REQ-PARTICIPANT"),
+        "RSVP" => says("FALSE"),
+        "CUTYPE" => says("INDIVIDUAL"),
+        _ => false,
+    }
 }
 
 /// How far `new` is from `old` on the clock of `ev`.
