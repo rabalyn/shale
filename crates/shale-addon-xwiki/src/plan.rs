@@ -214,15 +214,14 @@ impl Resolver for PlanResolver<'_> {
 }
 
 /// What `doc` shows or may show and `res` did not attach for its page of text `content` (XWIKI-194), with a warning for what nothing else says.
+/// A file with no place on the page (a link in a property) is no warning: the words of a kept attachment say it.
 /// A file is asked of `doc.files`, so it does not matter why it is no attachment. A diagram that the host could not draw is a code block of its
 /// language in the text, wherever the tree had it; a picture in the plan that the page does not show tells of one too (a diagram in a plain quote).
 fn left_out(doc: &Doc, res: &mut PlanResolver, content: &str) -> LeftOut {
     let mut names = Vec::new();
     for file in doc.files.iter().filter(|f| !res.given.contains(&f.key)) {
-        match res.entries.files.get(file.key.as_str()) {
-            None => res.warnings.push(format!("{} is not pushed: Shale handed over no copy of it", file.name)),
-            Some(e) if e.size > MAX_ATTACHMENT => {}
-            Some(_) => res.warnings.push(format!("{} is not attached: the page as written has no place for it", file.name)),
+        if !res.entries.files.contains_key(file.key.as_str()) {
+            res.warnings.push(format!("{} is not pushed: Shale handed over no copy of it", file.name));
         }
         names.push(attachment_name(&file.name));
     }

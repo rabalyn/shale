@@ -738,7 +738,7 @@ const KEPT_HELD: &str =
     "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read, because it may not be sent, or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back, put one there that may be sent or publish the private note too, or delete it there if nobody should see it there";
 
 /// XWIKI-194: the words for an attachment that the note shows or may show and this push does not attach.
-const KEPT_LEFT_OUT: &str = "kept: the note still shows this file or diagram, or may show it, but this push leaves it out (the result says why). The XWiki still has the version sent earlier. Make the file smaller or mend the diagram or the note and push again, or delete it there if nobody should see it there";
+const KEPT_LEFT_OUT: &str = "kept: the note still shows this file or diagram, or may show it, but this push leaves it out (the result says why, or the page as written has no place for it). The XWiki still has the version sent earlier. Make the file smaller or mend the diagram or the note and push again, or delete it there if nobody should see it there";
 
 /// The words for an attachment whose name the page shows only in another letter case or Unicode form (XWIKI-193).
 const KEPT_TWIN: &str = "kept: the page now shows a file whose name differs from this one only in letter case or in how its characters are written. Some XWiki databases take both for one file, so deleting this one could take the other. If the XWiki shows both and nobody needs this one, delete it there";
